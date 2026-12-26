@@ -30,6 +30,16 @@ Ausführen (braucht numpy und numba): `cd tests && python3 lab_check.py data && 
 
 Annahmen: Gold über PAXG, Spreads und Swaps geschätzt, Mindestlot nicht berücksichtigt, Kontoregeln nach einem Payout angenommen.
 
+## ICC, SMC, ICT und Orderflow auf echtem Gold
+`tests/gold_real.py` testet 4668 Kombinationen auf echtem XAUUSD (Dukascopy-Ticks mit Geld/Brief, 2023-26 und 2015-18), dazu alle Konzepte aus dem Strategie-Labor.
+
+- 14 % im Plus, bester t-Wert 1,67 (reiner Zufall: 3,29). Keine Strategie übersteht die Prüfung.
+- Orderflow-Filter (Delta, CVD-Divergenz, Absorption) verbessern das Ergebnis nicht. Auf Gold ist der Orderflow aus Auf- und Abticks geschätzt, auf BTC (`tests/smc.py`) stammt er aus echten Käufer-/Verkäufer-Volumen.
+
+**Wichtig:** PAXG ist vor 2025 kein guter Goldersatz für schnelle Strategien, weil es kaum gehandelt wurde (Autokorrelation M5 etwa -0,2, echtes Gold 0). `tests/smc_check.py` zeigt das: Ein ICT-Setup gewinnt dort +0,36R und verliert auf echtem Gold. Die PAXG-Ergebnisse weiter oben sind deshalb nur grobe Anhaltspunkte.
+
+Golddaten: `python3 tests/gold_ticks.py ZIEL ORDNER` (braucht polars), Quellen stehen in der Datei.
+
 In MetaTrader 5 selbst wurde der Bot noch nicht kompiliert oder getestet.
 
 Zugangsdaten gehören nie in dieses Repository.
