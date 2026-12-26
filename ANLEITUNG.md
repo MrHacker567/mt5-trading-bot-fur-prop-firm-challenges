@@ -24,6 +24,8 @@ Die offizielle MT5-Handy-App kann keine Bots ausführen. Der Bot läuft weiter a
 4. Beim Bot auf jedem Chart `InpAppUrl` und `InpAppKey` ausfüllen.
 5. Am Handy "Zum Home-Bildschirm" wählen, dann startet sie wie eine normale App.
 
+**Telegram (optional):** In Telegram bei @BotFather mit `/newbot` einen Bot anlegen und ihm einmal schreiben. Token in `InpTelegramToken` und deine Chat-ID in `InpTelegramChat` eintragen (die ID nennt z. B. @userinfobot). In MT5 bei WebRequest zusätzlich `https://api.telegram.org` erlauben. Es kommen Orders, geschlossene Trades und ein Tagesbericht. Das Token niemals weitergeben.
+
 In der App: Equity und Abstand zu den Limits, Pause, Position schließen, höchstes Risiko 0,25 / 0,5 / 1 %, Verlauf.
 Push-Nachrichten kommen über die offizielle MT5-Handy-App: deren MetaQuotes-ID in MT5 unter Extras > Optionen > Benachrichtigungen eintragen.
 
@@ -54,6 +56,8 @@ Bei mehreren Phasen für jede Phase das passende Ziel setzen.
 - Schluss bei 2,5 % Tagesverlust, vor dem Gesamtlimit und beim Gewinnziel.
 - Funded: Bei 0,5 % Tagesgewinn schließt er und macht Feierabend. Das hilft bei der Best-Day-Regel (bester Tag höchstens 20 %).
 - Kein Grid, Martingale, Hedging oder Nachkaufen.
+- **Zwei-Minuten-Regel:** Upcomers wertet jeden Trade unter 2 Minuten als Tick Scalping. Der Bot schließt deshalb frühestens nach 130 Sekunden selbst. Stop Loss und Limitschutz warten nie. In der App oder in MT5 bitte auch nicht früher von Hand schließen.
+- **News:** 5 Minuten vor und nach wichtigen US-Terminen aus dem MT5-Wirtschaftskalender kein Einstieg (`InpNewsMinutes`). Im Strategietester ist der Kalender nicht verfügbar.
 
 **Gold (XAUUSD), ICC-Trend auf H4**
 - Ausbruch über das letzte Swing-Hoch, Korrektur um mindestens die Hälfte, Einstieg bei Fortsetzung. Nur in Richtung des Tagestrends, Short umgekehrt.

@@ -9,7 +9,7 @@
 //| dem du bereits eingeloggt bist.                                  |
 //+------------------------------------------------------------------+
 #property copyright "Privater Bot"
-#property version   "2.30"
+#property version   "2.40"
 
 #include <Trade/Trade.mqh>
 
@@ -59,7 +59,8 @@ input double     InpDayStopPct      = 2.5;     // Eigener Tagesstopp %
 input double     InpTotalBufferPct  = 0;       // Abstand zum Gesamtlimit % (0 = automatisch: Gold 0,5, sonst 1)
 input double     InpRoomShare       = 0;       // Ein Trade riskiert hoechstens 1/x vom Restabstand (0 = automatisch: Gold 2, sonst 5)
 input double     InpDayProfitCapPct = 0.5;     // Funded: Tagesgewinn-Deckel %, danach Schluss (Best-Day-Regel)
-input double     InpCommissionLot   = 5.0;     // Kommission pro Lot (Gold/Forex, Kontowaehrung)
+input int        InpNewsMinutes     = 5;       // Kein Einstieg x Minuten vor und nach wichtigen US-News (0 = aus)
+input double     InpCommissionLot   = 5.0;    // Kommission pro Lot (Gold/Forex, Kontowaehrung)
 input double     InpCommissionPct   = 0.04;    // Kommission in % des Werts (nur BTC)
 
 input group "4) Strategie"
@@ -86,6 +87,8 @@ input group "6) Handy-App (optional)"
 input string     InpAppUrl          = "";      // Adresse der App, z.B. https://propguard-app....workers.dev
 input string     InpAppKey          = "";      // Bot-Schluessel aus der App (niemals weitergeben)
 input bool       InpPush            = true;    // Push ueber die MT5-Handy-App (MetaQuotes-ID noetig)
+input string     InpTelegramToken   = "";      // Telegram: Bot-Token von @BotFather (niemals weitergeben)
+input string     InpTelegramChat    = "";      // Telegram: deine Chat-ID
 
 CTrade   trade;
 datetime g_lastBar   = 0;
@@ -96,6 +99,8 @@ string   g_status    = "";
 string   g_events[];          // noch nicht an die App gesendete Meldungen
 datetime g_nextSync  = 0;
 bool     g_closeWanted = false; // Schliessen aus der App angefordert
+string   g_telegram  = "";    // noch nicht an Telegram gesendeter Text
+datetime g_nextTelegram = 0;
 
 //+------------------------------------------------------------------+
 //| Zeit                                                             |
@@ -215,6 +220,8 @@ void Notify(string text)
       return;
    if(InpPush && TerminalInfoInteger(TERMINAL_NOTIFICATIONS_ENABLED))
       SendNotification(StringSubstr(_Symbol + ": " + text, 0, 250));
+   if(InpTelegramToken != "" && InpTelegramChat != "" && StringLen(g_telegram) < 3000)
+      g_telegram += _Symbol + ": " + text + " | ";
    int n = ArraySize(g_events);
    if(AppOn() && n < 10)
      {
@@ -229,6 +236,27 @@ string JsonText(string v)
    StringReplace(v, "\"", "\\\"");
    StringReplace(v, "\n", " ");
    return "\"" + v + "\"";
+  }
+
+// Wird vom Timer aufgerufen, damit eine langsame Verbindung keine Order verzoegert
+void SendTelegram()
+  {
+   if(g_telegram == "" || TimeLocal() < g_nextTelegram)
+      return;
+   string body = "{\"chat_id\":" + JsonText(InpTelegramChat) + ",\"text\":" + JsonText(g_telegram) + "}";
+   char data[];
+   char result[];
+   string resultHeaders;
+   int size = StringToCharArray(body, data, 0, WHOLE_ARRAY, CP_UTF8);
+   ArrayResize(data, size - 1);
+   int code = WebRequest("POST", "https://api.telegram.org/bot" + InpTelegramToken + "/sendMessage", "Content-Type: application/json\r\n", 3000, data, result, resultHeaders);
+   if(code == 200)
+     {
+      g_telegram = "";
+      return;
+     }
+   g_nextTelegram = TimeLocal() + 60;
+   Print("PropGuard: Telegram nicht erreichbar (Code ", code, "). Ist https://api.telegram.org in MT5 erlaubt?");
   }
 
 string JsonNum(string name, double v, int digits)
@@ -289,6 +317,9 @@ void UpdateState()
    long key = (long)(ServerToUtc(ServerNow()) / 86400);
    if(key > g_dayKey)
      {
+      if(g_dayAnchor > 0)
+         Notify("Tagesbericht: Equity " + DoubleToString(equity, 2) + ", Tag " + DoubleToString(equity - g_dayAnchor, 2)
+                + ", Abstand zum Gesamtlimit " + DoubleToString(equity - FirmTotalFloor(), 2));
       g_dayKey    = key;
       g_dayAnchor = MathMax(equity, balance);
       changed     = true;
@@ -373,6 +404,13 @@ void CloseOwn(ulong ticket, string why)
       Print("PropGuard: Schliessen fehlgeschlagen (", trade.ResultRetcodeDescription(), "), neuer Versuch folgt.");
   }
 
+// Upcomers wertet jeden Trade unter 2 Minuten als Tick Scalping. Freiwillige Ausstiege warten deshalb.
+// Stop Loss und Limitschutz warten nie.
+bool HeldLongEnough()
+  {
+   return (ServerNow() - (datetime)PositionGetInteger(POSITION_TIME) >= 130);
+  }
+
 // Prueft eine offene Position bei jedem Tick
 void ManagePosition(ulong ticket)
   {
@@ -384,11 +422,6 @@ void ManagePosition(ulong ticket)
       CloseOwn(ticket, "Position ohne Stop Loss");
       return;
      }
-   if(g_closeWanted)
-     {
-      CloseOwn(ticket, "in der App geschlossen");
-      return;
-     }
    if(equity <= MyDayFloor())
      {
       CloseOwn(ticket, "eigener Tagesstopp erreicht");
@@ -397,6 +430,13 @@ void ManagePosition(ulong ticket)
    if(equity <= MyTotalFloor())
      {
       CloseOwn(ticket, "Abstand zum Gesamtlimit unterschritten");
+      return;
+     }
+   if(!HeldLongEnough())
+      return;
+   if(g_closeWanted)
+     {
+      CloseOwn(ticket, "in der App geschlossen");
       return;
      }
    if(InpPhase == PHASE_CHALLENGE && equity >= TargetEquity())
@@ -419,6 +459,24 @@ void ManagePosition(ulong ticket)
    datetime flat   = opened - (opened % 86400) + InpFlatHour * 3600;
    if(now >= flat)
       CloseOwn(ticket, "Handelstag beendet");
+  }
+
+// Wichtige US-Termine (Fed, Inflation, Arbeitsmarkt) aus dem MT5-Wirtschaftskalender
+bool NewsNear()
+  {
+   if(InpNewsMinutes <= 0)
+      return false;
+   MqlCalendarValue values[];
+   datetime now = ServerNow();
+   if(!CalendarValueHistory(values, now - InpNewsMinutes * 60, now + InpNewsMinutes * 60, NULL, "USD"))
+      return false; // z.B. im Strategietester nicht verfuegbar
+   for(int i = 0; i < ArraySize(values); i++)
+     {
+      MqlCalendarEvent info;
+      if(CalendarEventById(values[i].event_id, info) && info.importance == CALENDAR_IMPORTANCE_HIGH)
+         return true;
+     }
+   return false;
   }
 
 // Leerer Text = neue Trades erlaubt
@@ -447,6 +505,8 @@ string BlockReason()
       return "max. Verluste fuer heute erreicht";
    if(DayCapReached())
       return "Tagesgewinn-Deckel erreicht (Best-Day-Regel)";
+   if(NewsNear())
+      return "wichtige US-News, kein Einstieg";
    return "";
   }
 
@@ -1286,6 +1346,7 @@ void OnTimer()
       SyncApp();
       if(g_closeWanted)
          Guard(); // Schliessen aus der App sofort ausfuehren
+      SendTelegram();
      }
    ShowPanel();
   }

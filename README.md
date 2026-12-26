@@ -42,6 +42,22 @@ Daten: `git clone https://github.com/Darthh/Nasdaq-QQQ-Options-Data`, dann `pyth
 
 Noise Area, Tageszeiten, Wochentage und Tagesmomentum bringen auf Gold keinen stabilen Vorteil (`tests/gold_ideas.py`).
 
+## Prüfbericht "Quality First" (M15 Richtung, M5 Bestätigung, M1 Einstieg, Score 0-100)
+`tests/quality.py`. Indikatoren nur aus abgeschlossenen Kerzen. Kosten: Gold mit echtem Spread je Minute plus 0,10 $, BTC 0,07 %. Walk-Forward: Einstellung aus den Vorjahren wählen (72 Kombinationen aus Score, Ziel, Stop, Kostengrenze), dann ein Jahr handeln.
+
+| | Gold, Montag bis Freitag | BTC, Wochenende und Feiertage |
+|---|---|---|
+| Zeitraum | 2015-26 | 2020-26 |
+| Startwerte (Score 80, 2R) | 1492 Trades, -0,085R, Treffer 35 % | 186 Trades, -0,258R, Treffer 30 % |
+| Startwerte ohne Kosten | +0,023R | -0,118R |
+| Walk-Forward, nie gesehene Jahre | 626 Trades, -0,084R (t = -1,5) | 76 Trades, -0,431R (t = -3,4) |
+| Trades unter 2 Minuten (Startwerte) | 0,9 % | 1,6 % |
+
+- **Der Score sagt nichts voraus.** Gold netto: Score 80-84 -0,08R, 85-89 -0,08R, 90-100 -0,10R.
+- **Nicht übernommen**, weil der Erwartungswert nach Kosten negativ ist. Dazu verletzen einzelne Trades die Zwei-Minuten-Regel von Upcomers.
+- Übernommen wurden: Zwei-Minuten-Schutz, News-Filter (MT5-Kalender), Telegram-Berichte.
+- Grenzen: News im Backtest nur über feste US-Uhrzeiten, Punkteverteilung im Score selbst festgelegt, bundesweite Feiertage.
+
 ## Scalping auf M1 mit Gold
 `tests/scalp.py` prüft 707 M1-Varianten (ICT, SMC, ICC, Rejection Block, ORB, EMA, RSI, Bollinger, Tagesschnitt), `tests/scalp_htf.py` M1-Einstiege in Richtung eines H4-Setups. Kosten 0,35 $ je Unze.
 

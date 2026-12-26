@@ -33,7 +33,8 @@ int StringSplit(string s,char c,Arr<string>&o){o.v.clear();stringstream q(s);str
 template<class T>int ArraySize(Arr<T>&a){return a.v.size();}template<class T>void ArrayResize(Arr<T>&a,int n){a.v.resize(n);}
 int StringToCharArray(string s,Arr<char>&a,int,int,int){a.v.assign(s.begin(),s.end());a.v.push_back(0);return a.v.size();}string CharArrayToString(Arr<char>&a,int,int,int){return string(a.v.begin(),a.v.end());}
 long TimeLocal(){return time(0);}
-int WebRequest(string m,string url,string hd,int,Arr<char>&d,Arr<char>&r,string&){{ofstream f("build/body.json");f.write(d.v.data(),d.v.size());}StringReplace(hd,"\r\n","\n");{ofstream f("build/headers.txt");f<<hd;}StringReplace(url,"https://test",g_url);FILE*p=popen(("curl -s --noproxy '*' -w '\n%{http_code}' -X "+m+" -H @build/headers.txt --data-binary @build/body.json "+url).c_str(),"r");string o;char b[999];while(fgets(b,999,p))o+=b;pclose(p);size_t k=o.rfind('\n');string t=o.substr(0,k);r.v.assign(t.begin(),t.end());return atoi(o.c_str()+k+1);}
+inline string g_tgBody;inline int g_tgCode=200; // Telegram wird nie wirklich angerufen
+int WebRequest(string m,string url,string hd,int,Arr<char>&d,Arr<char>&r,string&){if(url.find("telegram")!=string::npos){g_tgBody=string(d.v.begin(),d.v.end());return g_tgCode;}{ofstream f("build/body.json");f.write(d.v.data(),d.v.size());}StringReplace(hd,"\r\n","\n");{ofstream f("build/headers.txt");f<<hd;}StringReplace(url,"https://test",g_url);FILE*p=popen(("curl -s --noproxy '*' -w '\n%{http_code}' -X "+m+" -H @build/headers.txt --data-binary @build/body.json "+url).c_str(),"r");string o;char b[999];while(fgets(b,999,p))o+=b;pclose(p);size_t k=o.rfind('\n');string t=o.substr(0,k);r.v.assign(t.begin(),t.end());return atoi(o.c_str()+k+1);}
 long MQLInfoInteger(int){return !g_live;}long TerminalInfoInteger(int){return 1;}long AccountInfoInteger(int){return 1;}long SymbolInfoInteger(string,int){return 0;}
 double AccountInfoDouble(AD a){return a==ACCOUNT_BALANCE?bal:eq();}
 double SymbolInfoDouble(string,SD d){switch(d){case SYMBOL_BID:return bid();case SYMBOL_ASK:return ask();case SYMBOL_VOLUME_STEP:case SYMBOL_VOLUME_MIN:return .01;case SYMBOL_VOLUME_MAX:return 1000;default:return .01;}}
@@ -84,25 +85,29 @@ if(mode=="check"){int bad=0;auto ck=[&](bool ok,const char*n){printf("%s %s\n",o
  auto fresh=[&](double b0){P.on=false;D.clear();GV.clear();why.clear();cur=5000;nowT=B[cur].t;px=B[cur].o;bal=b0;return OnInit();};
  fresh(5000);ck(fabs(FirmTotalFloor()-4700)<1e-6,"Trailing-Limit Start 4700");bal=5100;UpdateState();ck(fabs(FirmTotalFloor()-4800)<1e-6,"zieht auf 4800 nach");bal=5000;UpdateState();ck(fabs(FirmTotalFloor()-4800)<1e-6,"faellt nicht zurueck");
  OnInit();ck(fabs(FirmTotalFloor()-4800)<1e-6&&fabs(g_dayAnchor-5000)<101,"Neustart behaelt Hoechststand");bal=5600;UpdateState();ck(fabs(FirmTotalFloor()-5000)<1e-6,"rastet bei 5000 ein");
- fresh(5000);P={true,true,1,px,0,px*2,nowT,1};Guard();ck(!P.on,"Position ohne SL wird geschlossen");
- fresh(5000);P={true,true,1,px+40,px-500,px*2,nowT,1};Guard();ck(P.on,"kleiner Verlust bleibt offen");px-=40;Guard();ck(!P.on,"Tagesstopp 1% schliesst");ck(BlockReason()!="","danach kein neuer Trade");
- fresh(5000);P={true,true,1,px-270,px-900,px*2,nowT,1};Guard();ck(!P.on,"Ziel erreicht schliesst");ck(BlockReason().find("Gewinnziel")==0,"danach gestoppt");
+ fresh(5000);P={true,true,1,px,0,px*2,nowT-300,1};Guard();ck(!P.on,"Position ohne SL wird geschlossen");
+ fresh(5000);P={true,true,1,px+40,px-500,px*2,nowT-300,1};Guard();ck(P.on,"kleiner Verlust bleibt offen");px-=40;Guard();ck(!P.on,"Tagesstopp 1% schliesst");ck(BlockReason()!="","danach kein neuer Trade");
+ fresh(5000);P={true,true,1,px-270,px-900,px*2,nowT-300,1};Guard();ck(!P.on,"Ziel erreicht schliesst");ck(BlockReason().find("Gewinnziel")==0,"danach gestoppt");
  fresh(5000);D={{nowT,0,0},{nowT,1,-25},{nowT,0,0},{nowT,1,-25}};ck(BlockReason()!="","2 Trades am Tag = Schluss");
  fresh(4760);ck(RiskMoney()<=2.01,"Risiko schrumpft nahe am Limit");ck(CalcLots(true,60000,50000,25)==0,"Mindestlot wird nie aufgerundet");
  ck(IsTradingDay(6)&&IsTradingDay(0)&&!IsTradingDay(1)&&!IsTradingDay(5),"BTC automatisch nur Sa/So");
  fresh(5000);GV[Key("peak")]=5150;UpdateState();ck(fabs(FirmTotalFloor()-4850)<1e-6,"Hoechststand vom zweiten Chart uebernommen");
  InpCommissionPct=0.04;ck(fabs(CalcLots(true,60000,59900,25)-0.2)<1e-9,"BTC-Kommission im Risiko (25/(100+24)=0.20)");
- InpPhase=PHASE_FUNDED;fresh(5000);P={true,true,1,px-40,px-900,0,nowT,1};Guard();ck(!P.on&&BlockReason().find("Tagesgewinn")==0,"Funded: Deckel schliesst und sperrt den Tag");bal=5000;ck(BlockReason()!="","Funded: Deckel bleibt bis zum naechsten Tag");InpPhase=PHASE_CHALLENGE;
+ InpPhase=PHASE_FUNDED;fresh(5000);P={true,true,1,px-40,px-900,0,nowT-300,1};Guard();ck(!P.on&&BlockReason().find("Tagesgewinn")==0,"Funded: Deckel schliesst und sperrt den Tag");bal=5000;ck(BlockReason()!="","Funded: Deckel bleibt bis zum naechsten Tag");InpPhase=PHASE_CHALLENGE;
  g_live=true;InpAllowTrading=true;ck(!MaySend(),"BTC/Gold live nur Signale");InpStrategy=STRAT_NOISE;ck(MaySend(),"Noise Area darf handeln");InpAllowTrading=false;ck(!MaySend(),"ohne Freigabe keine Orders");InpStrategy=STRAT_AUTO;g_live=false;
+ InpPhase=PHASE_CHALLENGE;fresh(5000);P={true,true,1,px-270,px-900,0,nowT-60,1};Guard();ck(P.on,"2-Minuten-Regel: Ziel erreicht, wartet noch");nowT+=80;Guard();ck(!P.on,"2-Minuten-Regel: danach geschlossen");
+ fresh(5000);P={true,true,1,px+90,px-900,0,nowT-10,1};Guard();ck(!P.on,"2-Minuten-Regel: Limitschutz wartet nie");
+ fresh(5000);g_newsAt=nowT+240;ck(BlockReason().find("News")!=string::npos,"News in 4 Minuten: kein Einstieg");g_newsAt=nowT+900;ck(BlockReason()=="","News in 15 Minuten: Einstieg erlaubt");g_newsAt=0;
+ g_live=true;InpTelegramToken="T";InpTelegramChat="1";g_tgCode=500;Notify("Test \"a\"");SendTelegram();ck(g_telegram!="","Telegram: Fehler, Text bleibt erhalten");g_tgCode=200;g_nextTelegram=0;SendTelegram();ck(g_telegram==""&&g_tgBody=="{\"chat_id\":\"1\",\"text\":\"BTCUSD: Test \\\"a\\\" | \"}","Telegram: Text korrekt gesendet");InpTelegramToken="";g_live=false;
  {P.on=false;D.clear();GV.clear();bal=4760;InpRoomLeft=60;OnInit();ck(fabs(FirmTotalFloor()-4700)<1e-6,"Rettung: Limit 60 unter dem Kontostand");ck(RiskMoney()<=18.01&&RiskMoney()>10,"Rettung: hoechstens 1/3 vom Rest");bal=4800;UpdateState();OnInit();ck(fabs(FirmTotalFloor()-4700)<1e-6,"Rettung: Neustart verschiebt das Limit nicht");InpRoomLeft=0;}
  if(getenv("APP_URL")){ // echter Abgleich mit dem lokal laufenden App-Server
   g_url=getenv("APP_URL");InpAppUrl="https://test";InpAppKey=getenv("BOT_KEY");InpAccountLogin=1;g_live=true;auto act=[&](const char*j){string c=string("curl -s --noproxy '*' -X POST -H 'authorization: Bearer ")+getenv("APP_KEY")+"' -d '"+j+"' "+g_url+"/api/control >/dev/null";return system(c.c_str());};
-  ck(fresh(5000)==INIT_SUCCEEDED,"App: Start mit Kontonummer");P={true,true,0.05,px,px-300,px+600,nowT,1};Notify("Test \"Anfuehrung\" \\ Ende");step();ck(ArraySize(g_events)==0,"App: Status und Meldung angekommen");ck(P.on&&!AppPaused(),"App: ohne Befehl bleibt alles offen");
+  ck(fresh(5000)==INIT_SUCCEEDED,"App: Start mit Kontonummer");P={true,true,0.05,px,px-300,px+600,nowT-300,1};Notify("Test \"Anfuehrung\" \\ Ende");step();ck(ArraySize(g_events)==0,"App: Status und Meldung angekommen");ck(P.on&&!AppPaused(),"App: ohne Befehl bleibt alles offen");
   act("{\"action\":\"risk\",\"value\":0.25}");step();ck(fabs(RiskPct()-0.25)<1e-9,"App: Risiko 0,25 % uebernommen");InpRiskPct=0.05;ck(fabs(RiskPct()-0.05)<1e-9,"App: nie mehr Risiko als in MT5");InpRiskPct=0.5;
   act("{\"action\":\"close\"}");step();ck(!P.on,"App: Position geschlossen");ck(BlockReason()=="in der App pausiert","App: danach pausiert");
-  P={true,true,0.05,px,px-300,px+600,nowT,1};step();ck(P.on,"App: alter Schliessbefehl wirkt nur einmal");
+  P={true,true,0.05,px,px-300,px+600,nowT-300,1};step();ck(P.on,"App: alter Schliessbefehl wirkt nur einmal");
   InpAppKey="falsch";P.on=false;step();ck(AppPaused(),"App: Pause bleibt ohne Verbindung bestehen");InpAppKey=getenv("BOT_KEY");
-  act("{\"action\":\"resume\"}");step();ck(!AppPaused(),"App: Fortsetzen");P={true,false,0.05,px,px+300,px-600,nowT,1};step();}
+  act("{\"action\":\"resume\"}");step();ck(!AppPaused(),"App: Fortsetzen");P={true,false,0.05,px,px+300,px-600,nowT-300,1};step();}
  return bad;}
  if(mode=="edge"){InpInitialBalance=1e7;InpFirmMaxPct=95;InpFirmDailyPct=50;InpDayStopPct=40;InpTrailing=false;InpPhase=PHASE_FUNDED;InpDayProfitCapPct=100;
   size_t ed[3]={2000,at(2024),B.size()};const char*n[2]={"2021-23","2024-26"};
