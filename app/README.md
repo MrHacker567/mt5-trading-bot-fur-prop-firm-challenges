@@ -9,8 +9,8 @@ Braucht Node.js und ein Cloudflare-Konto.
 cd app
 npm install
 npx wrangler login
-npx wrangler d1 create propguard        # Datenbank dabei in wrangler.jsonc eintragen lassen
-npx wrangler secret put SETUP_CODE      # langes, zufälliges Passwort ausdenken
+npx wrangler d1 create propguard        # nur beim ersten Mal: database_id in wrangler.jsonc ersetzen
+npx wrangler secret put SETUP_CODE      # nur beim ersten Mal: langes, zufälliges Passwort ausdenken
 npm run deploy
 ```
 Den Einrichtungscode brauchst du einmal in der App, um den Bot zu verbinden.
