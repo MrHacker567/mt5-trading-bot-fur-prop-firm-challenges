@@ -1,5 +1,5 @@
 // Nur die App-Huelle zwischenspeichern, niemals Kontodaten (/api)
-const CACHE = "propguard-1";
+const CACHE = "propguard-2";
 const FILES = ["/", "/app.js", "/style.css", "/archivo.woff2", "/icon.svg", "/manifest.webmanifest"];
 self.addEventListener("install", (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener("activate", (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));

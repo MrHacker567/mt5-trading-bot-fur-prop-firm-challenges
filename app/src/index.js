@@ -1,6 +1,6 @@
 // Vermittelt zwischen Handy-App und MT5-Bot. MT5-Zugangsdaten werden nie uebertragen.
 const SLOT_SEC = 900; // ein Equity-Punkt pro 15 Minuten
-const RISKS = [0.1, 0.25, 0.5];
+const RISKS = [0.25, 0.5, 1];
 const NUMBERS = ["equity", "balance", "initial", "dayFloor", "myDayFloor", "totalFloor", "myTotalFloor",
   "target", "trades", "losses", "maxTrades", "dayNet", "risk"];
 const POSITION = ["lots", "entry", "sl", "tp", "profit"];
@@ -37,7 +37,7 @@ async function pair(request, env) {
     return fail(403, "Der Einrichtungscode stimmt nicht.");
   const appKey = newKey("app_");
   const botKey = newKey("bot_");
-  await env.DB.prepare("INSERT INTO bots (app_hash, bot_hash, created_at) VALUES (?, ?, ?)")
+  await env.DB.prepare("INSERT INTO bots (app_hash, bot_hash, created_at, risk) VALUES (?, ?, ?, 1)")
     .bind(await sha256(appKey), await sha256(botKey), now()).run();
   return json({ appKey, botKey });
 }

@@ -152,13 +152,13 @@ function liveView() {
     h("section", {}, data.charts.map((x) => h("div", { class: "chart" },
       h("div", { class: "chart-head" }, h("h2", {}, x.symbol), h("span", { class: "soft" }, x.position ? (x.position.side === "buy" ? "Long " : "Short ") + money(x.position.lots) + " Lots" : "Keine Position")),
       h("dl", {},
-        x.position && [["Gewinn", money(x.position.profit, true)], ["Einstieg", money(x.position.entry)], ["Stop Loss", money(x.position.sl)], ["Take Profit", money(x.position.tp)]].map(([a, b]) => h("div", {}, h("dt", {}, a), h("dd", {}, b))),
+        x.position && [["Gewinn", money(x.position.profit, true)], ["Einstieg", money(x.position.entry)], ["Stop Loss", money(x.position.sl)], ["Take Profit", x.position.tp ? money(x.position.tp) : "keiner"]].map(([a, b]) => h("div", {}, h("dt", {}, a), h("dd", {}, b))),
         h("div", {}, h("dt", {}, "Status"), h("dd", {}, x.status || "Bereit")))))),
     h("section", {}, h("h2", {}, "Heute"), h("dl", {},
       h("div", {}, h("dt", {}, "Trades"), h("dd", {}, `${c.trades} von ${c.maxTrades}`)),
       h("div", {}, h("dt", {}, "Verluste"), h("dd", {}, String(c.losses))))),
-    h("section", {}, h("h2", {}, "Risiko pro Trade"),
-      h("div", { class: "seg", role: "group", "aria-label": "Risiko pro Trade" }, [0.1, 0.25, 0.5].map((r) =>
+    h("section", {}, h("h2", {}, "Höchstes Risiko pro Trade"),
+      h("div", { class: "seg", role: "group", "aria-label": "Risiko pro Trade" }, [0.25, 0.5, 1].map((r) =>
         h("button", { id: "risk" + r * 1000, "aria-pressed": String(data.risk === r), onclick: () => send({ action: "risk", value: r }, `Risiko: ${pct(r)}`) }, pct(r)))),
       h("p", { class: "soft", style: { "margin-top": "10px", "font-size": "15px" } }, `Aktiv im Bot: ${pct(c.risk)}. Mehr als in MT5 eingestellt geht nicht.`)),
   ];
@@ -194,7 +194,7 @@ function setupView() {
         h("li", {}, "Extras, Optionen, Expert Advisors öffnen."),
         h("li", {}, "WebRequest erlauben und diese Adresse hinzufügen: ", h("code", { class: "key" }, location.origin)),
         h("li", {}, "Beim Bot InpAppUrl mit dieser Adresse und InpAppKey mit dem Bot-Schlüssel ausfüllen."),
-        h("li", {}, "Das auf beiden Charts machen, XAUUSD und BTCUSD.")),
+        h("li", {}, "Das auf dem US100-Chart machen, auf Wunsch auch auf XAUUSD und BTCUSD (dort nur Signale).")),
         h("p", { class: "soft", style: { "margin-top": "12px" } }, "Dein MT5-Passwort gehört nur in MT5, nie in diese App."))],
     h("section", {}, h("button", { class: "btn danger wide", onclick: async () => {
       if (demo) { disconnectLocal(); return render(); }
@@ -222,11 +222,11 @@ function welcomeView() {
 
 function startDemo() {
   const t = Math.floor(Date.now() / 1000);
-  const base = { at: t, live: false, phase: "challenge", account: "0000", equity: 5068.4, balance: 5046.1, initial: 5000, dayFloor: 4896.1, myDayFloor: 4996.1, totalFloor: 4768.4, myTotalFloor: 4818.4, target: 5255, trades: 1, losses: 0, maxTrades: 2, dayNet: 0, risk: 0.5 };
+  const base = { at: t, live: false, phase: "challenge", account: "0000", equity: 5068.4, balance: 5046.1, initial: 5000, dayFloor: 4896.1, myDayFloor: 4996.1, totalFloor: 4768.4, myTotalFloor: 4818.4, target: 5255, trades: 1, losses: 0, maxTrades: 2, dayNet: 0, risk: 0.95 };
   demo = true;
-  data = { now: t, paused: false, risk: 0.5, charts: [
+  data = { now: t, paused: false, risk: 1, charts: [
     { symbol: "XAUUSD", ...base, status: "Position offen", position: { side: "buy", lots: 0.02, entry: 3614.2, sl: 3602.9, tp: 3636.8, profit: 22.3 } },
-    { symbol: "BTCUSD", ...base, status: "Wartet auf Session", position: null }],
+    { symbol: "US100", ...base, status: "Kurs in der Noise Area, kein Trade", position: null }],
     equity: Array.from({ length: 60 }, (_, i) => [t - (60 - i) * 14400, 5000 + i * 1.15 + Math.sin(i / 3) * 21]),
     events: [{ id: 2, at: t - 1500, symbol: "XAUUSD", text: "BUY 0.02 Lots, Entry 3614.20, SL 3602.90, TP 3636.80" }, { id: 1, at: t - 90000, symbol: "XAUUSD", text: "Position geschlossen: +46.10" }] };
   go("live");

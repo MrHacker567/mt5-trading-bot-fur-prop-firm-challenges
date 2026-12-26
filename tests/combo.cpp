@@ -29,6 +29,7 @@ void TimeToStruct(long t,MqlDateTime&m){time_t x=t;struct tm g;gmtime_r(&x,&g);m
 long StructToTime(MqlDateTime&m){struct tm g{};g.tm_year=m.year-1900;g.tm_mon=m.mon-1;g.tm_mday=m.day;g.tm_hour=m.hour;g.tm_min=m.min;return timegm(&g);}
 long TimeCurrent(){return nowT;}long TimeTradeServer(){return nowT;}long TimeGMT(){return nowT;}
 // Handy-App
+double MathSqrt(double x){return sqrt(x);}
 enum{TERMINAL_NOTIFICATIONS_ENABLED=900,POSITION_TYPE=901,POSITION_TYPE_BUY=0,POSITION_TYPE_SELL=1,WHOLE_ARRAY=-1,CP_UTF8=65001,TRADE_TRANSACTION_DEAL_ADD=6};
 struct MqlTradeTransaction{int type;string symbol;ulong deal;};struct MqlTradeRequest{};struct MqlTradeResult{};bool HistoryDealSelect(ulong){return true;}
 inline bool g_live=false;inline string g_url;void SendNotification(string){}string StringSubstr(string s,int a,int n=-1){return s.substr(a,n<0?string::npos:n);}int StringLen(string s){return s.size();}long StringToInteger(string s){return atol(s.c_str());}
@@ -82,7 +83,7 @@ int main(int c,char**v){sprG=atof(v[4]);sprB=atof(v[5]);for(int k=0;k<2;k++){boo
   if(k==0&&(wd==6||(wd==5&&mi>=1020)||(wd==0&&mi<1080)||(wd>0&&wd<5&&mi>=1020&&mi<1080)))continue; // Gold-Handelszeiten
   b.t=srv(b.t);if(b.t/86400!=pd){pd=b.t/86400;DH.push_back(b.h);DL.push_back(b.l);}DH.back()=max(DH.back(),b.h);DL.back()=min(DL.back(),b.l);B.push_back(b);dayIdx.push_back(DH.size()-1);}}
  auto at=[&](long t){return (size_t)(lower_bound(B.begin(),B.end(),t,[](const Bar&a,long x){return a.t<x;})-B.begin());};
- long Y24=1704067200,Y21=1609459200+86400*14;string mode=v[3];InpRR=atof(v[6]);InpUseLondon=atoi(v[7]);InpUseNewYork=atoi(v[8]);InpRiskPct=atof(v[9]);
+ long Y24=1704067200,Y21=1609459200+86400*14;string mode=v[3];InpRR=atof(v[6]);InpUseLondon=atoi(v[7]);InpDayStopPct=1;InpMaxTradesDay=InpMaxLossesDay=2;InpUseNewYork=atoi(v[8]);InpRiskPct=atof(v[9]);
  if(mode=="G"||mode=="B"){book(mode=="B");InpInitialBalance=1e7;InpFirmMaxPct=95;InpFirmDailyPct=50;InpDayStopPct=40;InpTrailing=false;InpPhase=PHASE_FUNDED;InpDayProfitCapPct=100;
   long ed[3]={max(Y21,B[0].t+86400*3),max(Y24,B[0].t+86400*3),B.back().t};printf("%s RR%.0f L%d N%d: ",v[3],InpRR,InpUseLondon,InpUseNewYork);
   for(int k=0;k<2;k++){if(ed[k]>=ed[k+1])continue;Rs.clear();run(at(ed[k]),at(ed[k+1]),1e7,false);double s=0,q=0;int w=0;for(double r:Rs){s+=r;q+=r*r;w+=r>0;}int N=Rs.size();if(!N)continue;double m=s/N,sd=sqrt(q/N-m*m);printf("| %s n=%d win=%.0f%% avgR=%+.3f +-%.3f ",k?"24-26":"21-23",N,100.*w/N,m,1.96*sd/sqrt(N));}puts("");return 0;}

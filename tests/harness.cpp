@@ -24,6 +24,7 @@ void TimeToStruct(long t,MqlDateTime&m){time_t x=t;struct tm g;gmtime_r(&x,&g);m
 long StructToTime(MqlDateTime&m){struct tm g{};g.tm_year=m.year-1900;g.tm_mon=m.mon-1;g.tm_mday=m.day;g.tm_hour=m.hour;g.tm_min=m.min;return timegm(&g);}
 long TimeCurrent(){return nowT;}long TimeTradeServer(){return nowT;}long TimeGMT(){return nowT;}
 // Handy-App
+double MathSqrt(double x){return sqrt(x);}
 enum{TERMINAL_NOTIFICATIONS_ENABLED=900,POSITION_TYPE=901,POSITION_TYPE_BUY=0,POSITION_TYPE_SELL=1,WHOLE_ARRAY=-1,CP_UTF8=65001,TRADE_TRANSACTION_DEAL_ADD=6};
 struct MqlTradeTransaction{int type;string symbol;ulong deal;};struct MqlTradeRequest{};struct MqlTradeResult{};bool HistoryDealSelect(ulong){return true;}
 inline bool g_live=false;inline string g_url;void SendNotification(string){}string StringSubstr(string s,int a,int n=-1){return s.substr(a,n<0?string::npos:n);}int StringLen(string s){return s.size();}long StringToInteger(string s){return atol(s.c_str());}
@@ -78,7 +79,7 @@ int main(int c,char**v){ifstream f(v[1]);Bar b;long pd=-1;while(f>>b.t>>b.o>>b.h
 
 if(mode=="check"){int bad=0;auto ck=[&](bool ok,const char*n){printf("%s %s\n",ok?"OK  ":"FAIL",n);bad+=!ok;};
  ck(!IsUsDst(1741503599)&&IsUsDst(1741503600),"DST Start 2025-03-09 07:00 UTC");ck(IsUsDst(1762063199)&&!IsUsDst(1762063200),"DST Ende 2025-11-02 06:00 UTC");
- InpInitialBalance=5000;InpRiskPct=0.5;InpPhase=PHASE_CHALLENGE;
+ InpInitialBalance=5000;InpRiskPct=0.5;InpPhase=PHASE_CHALLENGE;InpDayStopPct=1;InpMaxTradesDay=2;InpMaxLossesDay=2;
  auto step=[&](){g_nextSync=0;OnTimer();};
  auto fresh=[&](double b0){P.on=false;D.clear();GV.clear();why.clear();cur=5000;nowT=B[cur].t;px=B[cur].o;bal=b0;return OnInit();};
  fresh(5000);ck(fabs(FirmTotalFloor()-4700)<1e-6,"Trailing-Limit Start 4700");bal=5100;UpdateState();ck(fabs(FirmTotalFloor()-4800)<1e-6,"zieht auf 4800 nach");bal=5000;UpdateState();ck(fabs(FirmTotalFloor()-4800)<1e-6,"faellt nicht zurueck");
@@ -87,14 +88,16 @@ if(mode=="check"){int bad=0;auto ck=[&](bool ok,const char*n){printf("%s %s\n",o
  fresh(5000);P={true,true,1,px+40,px-500,px*2,nowT,1};Guard();ck(P.on,"kleiner Verlust bleibt offen");px-=40;Guard();ck(!P.on,"Tagesstopp 1% schliesst");ck(BlockReason()!="","danach kein neuer Trade");
  fresh(5000);P={true,true,1,px-270,px-900,px*2,nowT,1};Guard();ck(!P.on,"Ziel erreicht schliesst");ck(BlockReason().find("Gewinnziel")==0,"danach gestoppt");
  fresh(5000);D={{nowT,0,0},{nowT,1,-25},{nowT,0,0},{nowT,1,-25}};ck(BlockReason()!="","2 Trades am Tag = Schluss");
- fresh(4760);ck(RiskMoney()<=1.26,"Risiko schrumpft nahe am Limit");ck(CalcLots(true,60000,50000,25)==0,"Mindestlot wird nie aufgerundet");
+ fresh(4760);ck(RiskMoney()<=2.01,"Risiko schrumpft nahe am Limit");ck(CalcLots(true,60000,50000,25)==0,"Mindestlot wird nie aufgerundet");
  ck(IsTradingDay(6)&&IsTradingDay(0)&&!IsTradingDay(1)&&!IsTradingDay(5),"BTC automatisch nur Sa/So");
  fresh(5000);GV[Key("peak")]=5150;UpdateState();ck(fabs(FirmTotalFloor()-4850)<1e-6,"Hoechststand vom zweiten Chart uebernommen");
  InpCommissionPct=0.04;ck(fabs(CalcLots(true,60000,59900,25)-0.2)<1e-9,"BTC-Kommission im Risiko (25/(100+24)=0.20)");
+ InpPhase=PHASE_FUNDED;fresh(5000);P={true,true,1,px-40,px-900,0,nowT,1};Guard();ck(!P.on&&BlockReason().find("Tagesgewinn")==0,"Funded: Deckel schliesst und sperrt den Tag");bal=5000;ck(BlockReason()!="","Funded: Deckel bleibt bis zum naechsten Tag");InpPhase=PHASE_CHALLENGE;
+ g_live=true;InpAllowTrading=true;ck(!MaySend(),"BTC/Gold live nur Signale");InpStrategy=STRAT_NOISE;ck(MaySend(),"Noise Area darf handeln");InpAllowTrading=false;ck(!MaySend(),"ohne Freigabe keine Orders");InpStrategy=STRAT_AUTO;g_live=false;
  if(getenv("APP_URL")){ // echter Abgleich mit dem lokal laufenden App-Server
   g_url=getenv("APP_URL");InpAppUrl="https://test";InpAppKey=getenv("BOT_KEY");InpAccountLogin=1;g_live=true;auto act=[&](const char*j){string c=string("curl -s --noproxy '*' -X POST -H 'authorization: Bearer ")+getenv("APP_KEY")+"' -d '"+j+"' "+g_url+"/api/control >/dev/null";return system(c.c_str());};
   ck(fresh(5000)==INIT_SUCCEEDED,"App: Start mit Kontonummer");P={true,true,0.05,px,px-300,px+600,nowT,1};Notify("Test \"Anfuehrung\" \\ Ende");step();ck(ArraySize(g_events)==0,"App: Status und Meldung angekommen");ck(P.on&&!AppPaused(),"App: ohne Befehl bleibt alles offen");
-  act("{\"action\":\"risk\",\"value\":0.1}");step();ck(fabs(RiskPct()-0.1)<1e-9,"App: Risiko 0,1 % uebernommen");InpRiskPct=0.05;ck(fabs(RiskPct()-0.05)<1e-9,"App: nie mehr Risiko als in MT5");InpRiskPct=0.5;
+  act("{\"action\":\"risk\",\"value\":0.25}");step();ck(fabs(RiskPct()-0.25)<1e-9,"App: Risiko 0,25 % uebernommen");InpRiskPct=0.05;ck(fabs(RiskPct()-0.05)<1e-9,"App: nie mehr Risiko als in MT5");InpRiskPct=0.5;
   act("{\"action\":\"close\"}");step();ck(!P.on,"App: Position geschlossen");ck(BlockReason()=="in der App pausiert","App: danach pausiert");
   P={true,true,0.05,px,px-300,px+600,nowT,1};step();ck(P.on,"App: alter Schliessbefehl wirkt nur einmal");
   InpAppKey="falsch";P.on=false;step();ck(AppPaused(),"App: Pause bleibt ohne Verbindung bestehen");InpAppKey=getenv("BOT_KEY");

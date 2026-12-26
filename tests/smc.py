@@ -32,6 +32,12 @@ def structure(o, h, l, c, atr, k, mode, par, n_liq):
                 if corr: ext = max(ext, h[i])
                 if c[i] > leg0 or age > 60: d = 0
                 elif corr and c[i] < l[i - 1]: sig[i] = -1; stop[i] = ext + 0.1 * atr[i]; d = 0
+        if mode == 4:  # ICT Rejection Block: Sweep mit langem Docht, Limit im Docht (par = 0,5 ist die Mitte)
+            rg = h[i] - l[i]; lo = min(o[i], c[i]) - l[i]; hi = h[i] - max(o[i], c[i])
+            if rg < 0.5 * atr[i]: continue
+            if l[i] < l[i - n_liq:i].min() and lo >= 0.5 * rg: sig[i] = 1; lim[i] = l[i] + par * lo; stop[i] = l[i] - 0.1 * atr[i]
+            elif h[i] > h[i - n_liq:i].max() and hi >= 0.5 * rg: sig[i] = -1; lim[i] = h[i] - par * hi; stop[i] = h[i] + 0.1 * atr[i]
+            continue
         up = c[i] > sh; dn = c[i] < sl
         if not (up or dn): continue
         s = 1 if up else -1; old = trend; trend = s

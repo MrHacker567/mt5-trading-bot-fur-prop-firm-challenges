@@ -1,15 +1,30 @@
 # MT5 Trading Bot für Prop-Firm-Challenges
 
-`PropGuardBot.mq5` ist ein Expert Advisor für MetaTrader 5 mit striktem Risikoschutz (Tageslimit, Trailing-Gesamtlimit, Gewinnziel). Er handelt XAUUSD von Montag bis Freitag und BTCUSD am Wochenende.
+`PropGuardBot.mq5` ist ein Expert Advisor für MetaTrader 5 mit striktem Risikoschutz (Tageslimit, Trailing-Gesamtlimit, Gewinnziel, Tagesgewinn-Deckel). Er handelt den US100 mit der Noise-Area-Strategie und zeigt für XAUUSD und BTCUSD nur Signale.
 
-> **Noch nicht für echte Orders geeignet.** Der Risikoschutz funktioniert in der Simulation, die Einstiegsstrategie macht dort aber Verlust. Keine Gewinngarantie.
+> **Erst auf Demo testen.** Orders sind ab Werk aus. Keine Gewinngarantie.
 
 - Einrichtung: [ANLEITUNG.md](ANLEITUNG.md)
 - Handy-App: [app/README.md](app/README.md)
 - Tests: `tests/run.sh` (braucht g++, python3, curl; lädt beim ersten Mal Kursdaten)
 - Strategievergleich: `python3 tests/research.py tests/data` (braucht numpy)
 
-## Stand der Tests
+## US100 Noise Area
+`tests/noise.py` prüft die veröffentlichte Strategie mit Originalregeln, `tests/us100.cpp` den echten Bot-Code samt Risikoschutz (Kosten 2 Punkte).
+
+| Zeitraum | Sharpe | Starts bestanden | Limit gerissen | mind. 1 Payout |
+|---|---|---|---|---|
+| 2016-19 | -0,08 | 55 % | 0 % | 34 % |
+| 2020-23 (Einstellungen gewählt) | +1,20 | 73 % | 0 % | 51 % |
+| 2024-26 (nur geprüft) | +0,78 | 56 % | 0 % | 48 % |
+
+Grenzen: statistisch nicht gesichert (t = 1,8 über alles), 2025 bei null, die Jahresfenster überlappen sich. Eine [unabhängige Prüfung auf SPY/ES](https://github.com/giovannibrusco/zarattini-2024-momentum-spy) sieht seit 2025 kaum noch einen Vorteil. Kontraktgröße, Spread und Regeln nach einem Payout sind Annahmen.
+
+`tests/ndx_ict.py`: ICC, SMC, ICT und Rejection Block verlieren als feste Regeln auch auf dem US100.
+
+Daten: `git clone https://github.com/Darthh/Nasdaq-QQQ-Options-Data`, dann `python3 tests/ndx_data.py Nasdaq-QQQ-Options-Data/nasdaq100 tests/data/ndx` (braucht polars).
+
+## Sweep-Strategie auf Gold und BTC (nur Signale)
 Simulation 2021 bis 2026, 5K-Konto, 0,5 % Risiko pro Trade, Limits 3 % / 6 % trailing, Ziel 5 %. Gold über den Ersatzkurs PAXG, Spreads geschätzt.
 
 | Gehandelt | Challenge bestanden | Limit gerissen |
