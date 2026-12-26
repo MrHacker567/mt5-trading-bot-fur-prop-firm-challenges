@@ -1,0 +1,9 @@
+{
+  "name": "propguard-app",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  // database_id ergaenzt "wrangler d1 create", siehe README
+  "d1_databases": [{ "binding": "DB", "database_name": "propguard", "migrations_dir": "migrations" }]
+  // Secret SETUP_CODE: npx wrangler secret put SETUP_CODE
+}

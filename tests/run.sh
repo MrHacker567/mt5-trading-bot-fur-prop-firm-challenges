@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 [ -f data/btc/m5.csv ] && [ -f data/paxg/m5.csv ] || ./download.sh
 mkdir -p build
-sed -E 's/^#property.*//;s/^#include.*//;s/^input group.*//;s/^input //;s/const MqlRates &r\[\]/const Arr<MqlRates> \&r/;s/MqlRates r\[\];/Arr<MqlRates> r;/' ../PropGuardBot.mq5 > build/ea.inc
+sed -E 's/^#property.*//;s/^#include.*//;s/^input group.*//;s/^input //;s/const MqlRates &r\[\]/const Arr<MqlRates> \&r/;s/^( *)(char|string|MqlRates) +(\w+)\[\];/\1Arr<\2> \3;/' ../PropGuardBot.mq5 > build/ea.inc
 for f in harness combo; do g++ -std=c++20 -O2 -w -Ibuild "$f.cpp" -o "build/$f"; done
 echo "== Risiko-Waechter"
 ./build/harness data/btc/m5.csv check 0.0003 2 0 1 0.5

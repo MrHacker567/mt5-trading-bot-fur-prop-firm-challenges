@@ -7,7 +7,7 @@
 //| dem du bereits eingeloggt bist.                                  |
 //+------------------------------------------------------------------+
 #property copyright "Privater Bot"
-#property version   "1.10"
+#property version   "1.20"
 
 #include <Trade/Trade.mqh>
 
@@ -64,12 +64,20 @@ input group "5) Zeit im Strategietester"
 input int        InpTesterUtcOffset = 2;       // Serverzeit minus UTC im Winter (nur Tester)
 input bool       InpTesterUsDst     = true;    // Server stellt mit US-Sommerzeit um (nur Tester)
 
+input group "6) Handy-App (optional)"
+input string     InpAppUrl          = "";      // Adresse der App, z.B. https://propguard-app....workers.dev
+input string     InpAppKey          = "";      // Bot-Schluessel aus der App (niemals weitergeben)
+input bool       InpPush            = true;    // Push ueber die MT5-Handy-App (MetaQuotes-ID noetig)
+
 CTrade   trade;
 datetime g_lastBar   = 0;
 double   g_peak      = 0;   // hoechste Equity seit Kontostart
 double   g_dayAnchor = 0;   // max(Balance, Equity) um 00:00 UTC
 long     g_dayKey    = 0;   // UTC-Tag
 string   g_status    = "";
+string   g_events[];          // noch nicht an die App gesendete Meldungen
+datetime g_nextSync  = 0;
+bool     g_closeWanted = false; // Schliessen aus der App angefordert
 
 //+------------------------------------------------------------------+
 //| Zeit                                                             |
@@ -143,6 +151,47 @@ void SaveState()
    GlobalVariableSet(Key("anchor"), g_dayAnchor);
    GlobalVariableSet(Key("day"), (double)g_dayKey);
    GlobalVariablesFlush();
+  }
+
+//+------------------------------------------------------------------+
+//| Handy-App                                                        |
+//+------------------------------------------------------------------+
+bool AppOn() { return (InpAppUrl != "" && InpAppKey != "" && !MQLInfoInteger(MQL_TESTER)); }
+
+// Pause und Risiko aus der App gelten auch weiter, wenn der Server nicht erreichbar ist
+bool AppPaused() { return (AppOn() && LoadState("paused", 0) > 0); }
+
+double RiskPct()
+  {
+   return AppOn() ? MathMin(InpRiskPct, LoadState("risk", InpRiskPct)) : InpRiskPct;
+  }
+
+void Notify(string text)
+  {
+   Print("PropGuard: ", text);
+   if(MQLInfoInteger(MQL_TESTER))
+      return;
+   if(InpPush && TerminalInfoInteger(TERMINAL_NOTIFICATIONS_ENABLED))
+      SendNotification(StringSubstr(_Symbol + ": " + text, 0, 250));
+   int n = ArraySize(g_events);
+   if(AppOn() && n < 10)
+     {
+      ArrayResize(g_events, n + 1);
+      g_events[n] = text;
+     }
+  }
+
+string JsonText(string v)
+  {
+   StringReplace(v, "\\", "\\\\");
+   StringReplace(v, "\"", "\\\"");
+   StringReplace(v, "\n", " ");
+   return "\"" + v + "\"";
+  }
+
+string JsonNum(string name, double v, int digits)
+  {
+   return "\"" + name + "\":" + DoubleToString(v, digits) + ",";
   }
 
 //+------------------------------------------------------------------+
@@ -259,7 +308,10 @@ bool FindOwnPosition(ulong &ticket)
 void CloseOwn(ulong ticket, string why)
   {
    Print("PropGuard: schliesse Position. Grund: ", why);
-   if(!trade.PositionClose(ticket))
+   g_status = "Position geschlossen: " + why;
+   if(trade.PositionClose(ticket))
+      g_closeWanted = false;
+   else
       Print("PropGuard: Schliessen fehlgeschlagen (", trade.ResultRetcodeDescription(), "), neuer Versuch folgt.");
   }
 
@@ -272,6 +324,11 @@ void ManagePosition(ulong ticket)
    if(PositionGetDouble(POSITION_SL) <= 0)
      {
       CloseOwn(ticket, "Position ohne Stop Loss");
+      return;
+     }
+   if(g_closeWanted)
+     {
+      CloseOwn(ticket, "in der App geschlossen");
       return;
      }
    if(equity <= MyDayFloor())
@@ -307,6 +364,8 @@ string BlockReason()
       return "zu nah am Gesamtlimit";
    if(equity <= MyDayFloor())
       return "Tagesstopp erreicht";
+   if(AppPaused())
+      return "in der App pausiert";
    if(PositionsTotal() > 0 || OrdersTotal() > 0)
       return "Position oder Order offen";
    int entries = 0;
@@ -330,7 +389,7 @@ string BlockReason()
 double RiskMoney()
   {
    double equity  = AccountInfoDouble(ACCOUNT_EQUITY);
-   double risk    = InpInitialBalance * InpRiskPct / 100.0;
+   double risk    = InpInitialBalance * RiskPct() / 100.0;
    double total   = (equity - MyTotalFloor()) / 8.0;
    double dayRoom = (equity - MyDayFloor()) * 0.8;
    return MathMax(0.0, MathMin(risk, MathMin(total, dayRoom)));
@@ -478,16 +537,21 @@ void EnterTrade(bool isBuy, double extreme, double atr)
    if(!InpAllowTrading && !MQLInfoInteger(MQL_TESTER))
      {
       g_status = "TESTMODUS-Signal: " + info;
-      Print("PropGuard: ", g_status);
-      Alert("PropGuard ", g_status);
+      Notify(g_status);
       return;
      }
    bool sent = isBuy ? trade.Buy(lots, _Symbol, 0, sl, tp, "PropGuard") : trade.Sell(lots, _Symbol, 0, sl, tp, "PropGuard");
    uint rc = trade.ResultRetcode();
    if(sent && (rc == TRADE_RETCODE_DONE || rc == TRADE_RETCODE_DONE_PARTIAL || rc == TRADE_RETCODE_PLACED))
-      Print("PropGuard: Order ausgefuehrt: ", info);
+     {
+      g_status = "Position offen";
+      Notify("Order ausgefuehrt: " + info);
+     }
    else
-      Print("PropGuard: Order abgelehnt (", trade.ResultRetcodeDescription(), "): ", info);
+     {
+      g_status = "Order abgelehnt: " + trade.ResultRetcodeDescription();
+      Notify(g_status + " | " + info);
+     }
   }
 
 void CheckEntry()
@@ -566,6 +630,95 @@ void ShowPanel()
   }
 
 //+------------------------------------------------------------------+
+//| Abgleich mit der App                                             |
+//+------------------------------------------------------------------+
+string Snapshot()
+  {
+   int entries = 0;
+   int losses  = 0;
+   double net  = 0;
+   if(!TodayStats(entries, losses, net))
+      return "";
+   string login = IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN));
+   string j = "{\"symbol\":" + JsonText(_Symbol) + ",";
+   j += "\"account\":" + JsonText(StringSubstr(login, (int)MathMax(0, StringLen(login) - 4))) + ",";
+   j += "\"phase\":";
+   j += InpPhase == PHASE_FUNDED ? "\"funded\"," : "\"challenge\",";
+   j += "\"live\":";
+   j += InpAllowTrading ? "true," : "false,";
+   j += "\"status\":" + JsonText(g_status) + ",";
+   j += JsonNum("equity", AccountInfoDouble(ACCOUNT_EQUITY), 2) + JsonNum("balance", AccountInfoDouble(ACCOUNT_BALANCE), 2);
+   j += JsonNum("initial", InpInitialBalance, 2) + JsonNum("target", TargetEquity(), 2);
+   j += JsonNum("dayFloor", FirmDayFloor(), 2) + JsonNum("myDayFloor", MyDayFloor(), 2);
+   j += JsonNum("totalFloor", FirmTotalFloor(), 2) + JsonNum("myTotalFloor", MyTotalFloor(), 2);
+   j += JsonNum("trades", entries, 0) + JsonNum("losses", losses, 0) + JsonNum("maxTrades", InpMaxTradesDay, 0);
+   j += JsonNum("dayNet", net, 2) + JsonNum("risk", RiskPct(), 3);
+   ulong ticket = 0;
+   if(FindOwnPosition(ticket) && PositionSelectByTicket(ticket))
+     {
+      j += "\"position\":{\"side\":";
+      j += PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_SELL ? "\"sell\"," : "\"buy\",";
+      j += JsonNum("lots", PositionGetDouble(POSITION_VOLUME), 2) + JsonNum("entry", PositionGetDouble(POSITION_PRICE_OPEN), _Digits);
+      j += JsonNum("sl", PositionGetDouble(POSITION_SL), _Digits) + JsonNum("tp", PositionGetDouble(POSITION_TP), _Digits);
+      j += "\"profit\":" + DoubleToString(PositionGetDouble(POSITION_PROFIT), 2) + "},";
+     }
+   j += "\"events\":[";
+   for(int i = 0; i < ArraySize(g_events); i++)
+     {
+      if(i > 0)
+         j += ",";
+      j += JsonText(g_events[i]);
+     }
+   return j + "]}";
+  }
+
+// Antwort: OK;pausiert;Schliess-Nummer;Alter in Sekunden;Risiko in Tausendstel Prozent
+bool ApplyAnswer(string answer)
+  {
+   string part[];
+   if(StringSplit(answer, ';', part) != 5 || part[0] != "OK")
+      return false;
+   GlobalVariableSet(Key("paused"), (double)StringToInteger(part[1]));
+   double risk = (double)StringToInteger(part[4]) / 1000.0;
+   if(risk > 0)
+      GlobalVariableSet(Key("risk"), risk);
+   double closeId = (double)StringToInteger(part[2]);
+   // Alte Befehle (Bot war offline) werden nicht nachtraeglich ausgefuehrt
+   if(closeId > 0 && closeId != LoadState("close_" + _Symbol, 0))
+     {
+      GlobalVariableSet(Key("close_" + _Symbol), closeId);
+      if(StringToInteger(part[3]) < 120)
+         g_closeWanted = true;
+     }
+   return true;
+  }
+
+void SyncApp()
+  {
+   if(!AppOn() || TimeLocal() < g_nextSync)
+      return;
+   string body = Snapshot();
+   if(body == "")
+      return;
+   char data[];
+   char result[];
+   string resultHeaders;
+   int size = StringToCharArray(body, data, 0, WHOLE_ARRAY, CP_UTF8);
+   ArrayResize(data, size - 1); // ohne Nullzeichen am Ende
+   string headers = "Content-Type: application/json\r\nX-Bot-Key: " + InpAppKey + "\r\n";
+   int code = WebRequest("POST", InpAppUrl + "/api/bot", headers, 3000, data, result, resultHeaders);
+   if(code == 200 && ApplyAnswer(CharArrayToString(result, 0, WHOLE_ARRAY, CP_UTF8)))
+     {
+      ArrayResize(g_events, 0);
+      g_nextSync = TimeLocal() + 5;
+      return;
+     }
+   // Bei Fehlern seltener versuchen: WebRequest haelt den Bot so lange an
+   g_nextSync = TimeLocal() + 30;
+   Print("PropGuard: App nicht erreichbar (Code ", code, "). Adresse in MT5 unter Extras > Optionen > Expert Advisors erlaubt?");
+  }
+
+//+------------------------------------------------------------------+
 //| Ereignisse                                                       |
 //+------------------------------------------------------------------+
 int Fail(string msg)
@@ -590,6 +743,9 @@ int OnInit()
    if(InpRR <= 0 || InpSweepBars < 2 || InpSweepBars > 40 || InpMinStopAtr <= 0 || InpMaxStopAtr < InpMinStopAtr
       || InpMaxTradesDay < 1 || InpMaxLossesDay < 1 || InpFlatHour < 11 || InpFlatHour > 23)
       return Fail("Strategie-Einstellungen sind ungueltig.");
+
+   if(InpAppUrl != "" && StringFind(InpAppUrl, "https://") != 0)
+      return Fail("InpAppUrl muss mit https:// beginnen.");
 
    trade.SetExpertMagicNumber(InpMagic);
    trade.SetTypeFillingBySymbol(_Symbol);
@@ -631,12 +787,34 @@ void Guard()
    ulong ticket = 0;
    if(FindOwnPosition(ticket))
       ManagePosition(ticket);
+   else
+      g_closeWanted = false;
+  }
+
+// Meldet jede geschlossene Position, auch bei Stop Loss oder Take Profit
+void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest &request, const MqlTradeResult &res)
+  {
+   if(trans.type != TRADE_TRANSACTION_DEAL_ADD || trans.symbol != _Symbol || !HistoryDealSelect(trans.deal))
+      return;
+   if(HistoryDealGetInteger(trans.deal, DEAL_MAGIC) == InpMagic && HistoryDealGetInteger(trans.deal, DEAL_ENTRY) != DEAL_ENTRY_IN)
+     {
+      double net = DealNet(trans.deal);
+      string amount = DoubleToString(net, 2);
+      if(net > 0)
+         amount = "+" + amount;
+      Notify("Position geschlossen: " + amount);
+     }
   }
 
 void OnTimer()
   {
    if(TerminalInfoInteger(TERMINAL_CONNECTED))
+     {
       Guard();
+      SyncApp();
+      if(g_closeWanted)
+         Guard(); // Schliessen aus der App sofort ausfuehren
+     }
    ShowPanel();
   }
 

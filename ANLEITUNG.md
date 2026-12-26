@@ -5,9 +5,20 @@
 2. F4 drücken (MetaEditor). `PropGuardBot.mq5` in den Ordner `MQL5/Experts` legen.
 3. Datei öffnen, F7 drücken. Unten muss "0 errors" stehen.
 4. In MT5 zwei Charts auf M5 öffnen, XAUUSD und BTCUSD (heißt evtl. `BTCUSD.nx`), und den Bot auf beide ziehen.
-5. Einstellungen ausfüllen (siehe unten) und den Knopf "Algo Trading" einschalten.
+5. Einstellungen ausfüllen (siehe "Pflicht-Einstellungen") und den Knopf "Algo Trading" einschalten.
 
-Der PC oder VPS muss durchlaufen. Am Handy läuft der Bot nicht.
+Der PC oder VPS muss durchlaufen. Fürs Handy gibt es die App (siehe unten).
+
+## Handy-App verbinden (optional)
+Die offizielle MT5-Handy-App kann keine Bots ausführen. Der Bot läuft weiter auf PC oder VPS, die App zeigt und steuert ihn.
+1. App-Server einmalig einrichten, siehe [app/README.md](app/README.md).
+2. App-Adresse am Handy öffnen, Einrichtungscode eingeben, Bot-Schlüssel kopieren.
+3. In MT5 unter Extras > Optionen > Expert Advisors "WebRequest erlauben" anhaken und die App-Adresse eintragen.
+4. Beim Bot auf beiden Charts `InpAppUrl` und `InpAppKey` ausfüllen.
+5. Am Handy "Zum Home-Bildschirm" wählen, dann startet sie wie eine normale App.
+
+In der App: Equity und Abstand zu den Limits, Pause, Position schließen, Risiko 0,1 / 0,25 / 0,5 %, Verlauf.
+Push-Nachrichten kommen über die offizielle MT5-Handy-App: deren MetaQuotes-ID in MT5 unter Extras > Optionen > Benachrichtigungen eintragen.
 
 ## Pflicht-Einstellungen
 | Feld | Bedeutung |

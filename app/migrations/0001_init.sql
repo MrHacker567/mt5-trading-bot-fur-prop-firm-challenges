@@ -1,0 +1,31 @@
+CREATE TABLE bots (
+  id INTEGER PRIMARY KEY,
+  app_hash TEXT NOT NULL UNIQUE,
+  bot_hash TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL,
+  paused INTEGER NOT NULL DEFAULT 0,
+  risk REAL NOT NULL DEFAULT 0.5,
+  close_id INTEGER NOT NULL DEFAULT 0,
+  close_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE charts (
+  bot_id INTEGER NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  symbol TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  data TEXT NOT NULL,
+  PRIMARY KEY (bot_id, symbol)
+);
+CREATE TABLE equity (
+  bot_id INTEGER NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  slot INTEGER NOT NULL,
+  equity REAL NOT NULL,
+  PRIMARY KEY (bot_id, slot)
+);
+CREATE TABLE events (
+  id INTEGER PRIMARY KEY,
+  bot_id INTEGER NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  at INTEGER NOT NULL,
+  symbol TEXT NOT NULL,
+  text TEXT NOT NULL
+);
+CREATE INDEX events_bot ON events (bot_id, id DESC);

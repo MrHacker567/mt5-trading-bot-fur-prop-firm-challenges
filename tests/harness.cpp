@@ -7,7 +7,7 @@ template<class T> void ArraySetAsSeries(Arr<T>&,bool){}
 #define ZeroMemory(x) memset(&x,0,sizeof(x))
 enum{MQL_TESTER,ACCOUNT_LOGIN,TERMINAL_CONNECTED,SYMBOL_TRADE_STOPS_LEVEL,POSITION_MAGIC,POSITION_TIME,DEAL_MAGIC,DEAL_ENTRY,DEAL_TYPE};
 enum{DEAL_ENTRY_IN,DEAL_ENTRY_OUT};enum{DEAL_TYPE_BUY,DEAL_TYPE_SELL,DEAL_TYPE_BALANCE};
-enum DP{DEAL_PROFIT,DEAL_SWAP,DEAL_COMMISSION};enum AD{ACCOUNT_EQUITY,ACCOUNT_BALANCE,ACCOUNT_MARGIN_FREE};enum PD{POSITION_SL};enum PS{POSITION_SYMBOL};
+enum DP{DEAL_PROFIT,DEAL_SWAP,DEAL_COMMISSION};enum AD{ACCOUNT_EQUITY,ACCOUNT_BALANCE,ACCOUNT_MARGIN_FREE};enum PD{POSITION_SL,POSITION_TP,POSITION_VOLUME,POSITION_PRICE_OPEN,POSITION_PROFIT};enum PS{POSITION_SYMBOL};
 enum SD{SYMBOL_BID,SYMBOL_ASK,SYMBOL_VOLUME_STEP,SYMBOL_VOLUME_MIN,SYMBOL_VOLUME_MAX,SYMBOL_TRADE_TICK_SIZE};
 enum ENUM_ORDER_TYPE{ORDER_TYPE_BUY,ORDER_TYPE_SELL};enum{PERIOD_M5,PERIOD_D1};enum{TIME_DATE=1,TIME_MINUTES=2};
 enum{TRADE_RETCODE_DONE=10009,TRADE_RETCODE_DONE_PARTIAL,TRADE_RETCODE_PLACED=10008};enum{INIT_SUCCEEDED,INIT_PARAMETERS_INCORRECT};
@@ -23,7 +23,17 @@ double MathRound(double x){return round(x);}double MathFloor(double x){return fl
 void TimeToStruct(long t,MqlDateTime&m){time_t x=t;struct tm g;gmtime_r(&x,&g);m={g.tm_year+1900,g.tm_mon+1,g.tm_mday,g.tm_hour,g.tm_min,g.tm_sec,g.tm_wday,g.tm_yday};}
 long StructToTime(MqlDateTime&m){struct tm g{};g.tm_year=m.year-1900;g.tm_mon=m.mon-1;g.tm_mday=m.day;g.tm_hour=m.hour;g.tm_min=m.min;return timegm(&g);}
 long TimeCurrent(){return nowT;}long TimeTradeServer(){return nowT;}long TimeGMT(){return nowT;}
-long MQLInfoInteger(int){return 1;}long TerminalInfoInteger(int){return 1;}long AccountInfoInteger(int){return 1;}long SymbolInfoInteger(string,int){return 0;}
+// Handy-App
+enum{TERMINAL_NOTIFICATIONS_ENABLED=900,POSITION_TYPE=901,POSITION_TYPE_BUY=0,POSITION_TYPE_SELL=1,WHOLE_ARRAY=-1,CP_UTF8=65001,TRADE_TRANSACTION_DEAL_ADD=6};
+struct MqlTradeTransaction{int type;string symbol;ulong deal;};struct MqlTradeRequest{};struct MqlTradeResult{};bool HistoryDealSelect(ulong){return true;}
+inline bool g_live=false;inline string g_url;void SendNotification(string){}string StringSubstr(string s,int a,int n=-1){return s.substr(a,n<0?string::npos:n);}int StringLen(string s){return s.size();}long StringToInteger(string s){return atol(s.c_str());}
+void StringReplace(string&s,string a,string b){for(size_t p=0;(p=s.find(a,p))!=string::npos;p+=b.size())s.replace(p,a.size(),b);}
+int StringSplit(string s,char c,Arr<string>&o){o.v.clear();stringstream q(s);string x;while(getline(q,x,c))o.v.push_back(x);return o.v.size();}
+template<class T>int ArraySize(Arr<T>&a){return a.v.size();}template<class T>void ArrayResize(Arr<T>&a,int n){a.v.resize(n);}
+int StringToCharArray(string s,Arr<char>&a,int,int,int){a.v.assign(s.begin(),s.end());a.v.push_back(0);return a.v.size();}string CharArrayToString(Arr<char>&a,int,int,int){return string(a.v.begin(),a.v.end());}
+long TimeLocal(){return time(0);}
+int WebRequest(string m,string url,string hd,int,Arr<char>&d,Arr<char>&r,string&){{ofstream f("build/body.json");f.write(d.v.data(),d.v.size());}StringReplace(hd,"\r\n","\n");{ofstream f("build/headers.txt");f<<hd;}StringReplace(url,"https://test",g_url);FILE*p=popen(("curl -s --noproxy '*' -w '\n%{http_code}' -X "+m+" -H @build/headers.txt --data-binary @build/body.json "+url).c_str(),"r");string o;char b[999];while(fgets(b,999,p))o+=b;pclose(p);size_t k=o.rfind('\n');string t=o.substr(0,k);r.v.assign(t.begin(),t.end());return atoi(o.c_str()+k+1);}
+long MQLInfoInteger(int){return !g_live;}long TerminalInfoInteger(int){return 1;}long AccountInfoInteger(int){return 1;}long SymbolInfoInteger(string,int){return 0;}
 double AccountInfoDouble(AD a){return a==ACCOUNT_BALANCE?bal:eq();}
 double SymbolInfoDouble(string,SD d){switch(d){case SYMBOL_BID:return bid();case SYMBOL_ASK:return ask();case SYMBOL_VOLUME_STEP:case SYMBOL_VOLUME_MIN:return .01;case SYMBOL_VOLUME_MAX:return 1000;default:return .01;}}
 string IntegerToString(long x){return to_string(x);}string DoubleToString(double x,int d){char b[64];snprintf(b,64,"%.*f",d,x);return b;}string TimeToString(long,int){return "";}
@@ -34,7 +44,7 @@ template<class...A>void Alert(A...a){(cout<<...<<a)<<endl;}void Comment(string){
 bool GlobalVariableCheck(string k){return GV.count(k);}double GlobalVariableGet(string k){return GV[k];}void GlobalVariableSet(string k,double v){GV[k]=v;}void GlobalVariablesFlush(){}
 vector<int> sel;bool HistorySelect(long a,long b){sel.clear();for(int i=(int)D.size()-1;i>=0&&D[i].t>=a;i--)if(D[i].t<=b)sel.push_back(i);return true;}int HistoryDealsTotal(){return sel.size();}ulong HistoryDealGetTicket(int i){return sel[i]+1;}
 double HistoryDealGetDouble(ulong t,DP p){return p==DEAL_PROFIT?D[t-1].p:0;}extern long InpMagic;long HistoryDealGetInteger(ulong t,int p){return p==DEAL_MAGIC?InpMagic:p==DEAL_ENTRY?D[t-1].entry:0;}
-int PositionsTotal(){return P.on;}int OrdersTotal(){return 0;}ulong PositionGetTicket(int){return 1;}bool PositionSelectByTicket(ulong){return P.on;}long PositionGetInteger(int p){return p==POSITION_MAGIC?InpMagic:P.t;}double PositionGetDouble(PD){return P.sl;}string PositionGetString(PS){return _Symbol;}
+int PositionsTotal(){return P.on;}int OrdersTotal(){return 0;}ulong PositionGetTicket(int){return 1;}bool PositionSelectByTicket(ulong){return P.on;}long PositionGetInteger(int p){return p==POSITION_MAGIC?InpMagic:p==POSITION_TYPE?!P.buy:P.t;}double PositionGetDouble(PD p){return p==POSITION_SL?P.sl:p==POSITION_TP?P.tp:p==POSITION_VOLUME?P.lots:p==POSITION_PRICE_OPEN?P.e:pnl();}string PositionGetString(PS){return _Symbol;}
 bool OrderCalcProfit(ENUM_ORDER_TYPE t,string,double l,double a,double b,double&o){o=(t==ORDER_TYPE_BUY?b-a:a-b)*l;return true;}bool OrderCalcMargin(ENUM_ORDER_TYPE,string,double l,double e,double&m){m=l*e/30;return true;}
 int CopyRates(string,int,int s,int n,Arr<MqlRates>&r){r.v.clear();for(int i=0;i<n&&(long)cur-s-i>=0;i++){auto&b=B[cur-s-i];r.v.push_back({b.t,b.o,b.h,b.l,b.c});}return r.v.size();}
 double iHigh(string,int,int s){int d=dayIdx[cur]-s;return d<0?0:DH[d];}double iLow(string,int,int s){int d=dayIdx[cur]-s;return d<0?0:DL[d];}long iTime(string,int,int){return B[cur].t;}void EventSetTimer(int){}void EventKillTimer(){}
@@ -69,6 +79,7 @@ int main(int c,char**v){ifstream f(v[1]);Bar b;long pd=-1;while(f>>b.t>>b.o>>b.h
 if(mode=="check"){int bad=0;auto ck=[&](bool ok,const char*n){printf("%s %s\n",ok?"OK  ":"FAIL",n);bad+=!ok;};
  ck(!IsUsDst(1741503599)&&IsUsDst(1741503600),"DST Start 2025-03-09 07:00 UTC");ck(IsUsDst(1762063199)&&!IsUsDst(1762063200),"DST Ende 2025-11-02 06:00 UTC");
  InpInitialBalance=5000;InpRiskPct=0.5;InpPhase=PHASE_CHALLENGE;
+ auto step=[&](){g_nextSync=0;OnTimer();};
  auto fresh=[&](double b0){P.on=false;D.clear();GV.clear();why.clear();cur=5000;nowT=B[cur].t;px=B[cur].o;bal=b0;return OnInit();};
  fresh(5000);ck(fabs(FirmTotalFloor()-4700)<1e-6,"Trailing-Limit Start 4700");bal=5100;UpdateState();ck(fabs(FirmTotalFloor()-4800)<1e-6,"zieht auf 4800 nach");bal=5000;UpdateState();ck(fabs(FirmTotalFloor()-4800)<1e-6,"faellt nicht zurueck");
  OnInit();ck(fabs(FirmTotalFloor()-4800)<1e-6&&fabs(g_dayAnchor-5000)<101,"Neustart behaelt Hoechststand");bal=5600;UpdateState();ck(fabs(FirmTotalFloor()-5000)<1e-6,"rastet bei 5000 ein");
@@ -80,6 +91,14 @@ if(mode=="check"){int bad=0;auto ck=[&](bool ok,const char*n){printf("%s %s\n",o
  ck(IsTradingDay(6)&&IsTradingDay(0)&&!IsTradingDay(1)&&!IsTradingDay(5),"BTC automatisch nur Sa/So");
  fresh(5000);GV[Key("peak")]=5150;UpdateState();ck(fabs(FirmTotalFloor()-4850)<1e-6,"Hoechststand vom zweiten Chart uebernommen");
  InpCommissionPct=0.04;ck(fabs(CalcLots(true,60000,59900,25)-0.2)<1e-9,"BTC-Kommission im Risiko (25/(100+24)=0.20)");
+ if(getenv("APP_URL")){ // echter Abgleich mit dem lokal laufenden App-Server
+  g_url=getenv("APP_URL");InpAppUrl="https://test";InpAppKey=getenv("BOT_KEY");InpAccountLogin=1;g_live=true;auto act=[&](const char*j){string c=string("curl -s --noproxy '*' -X POST -H 'authorization: Bearer ")+getenv("APP_KEY")+"' -d '"+j+"' "+g_url+"/api/control >/dev/null";return system(c.c_str());};
+  ck(fresh(5000)==INIT_SUCCEEDED,"App: Start mit Kontonummer");P={true,true,0.05,px,px-300,px+600,nowT,1};Notify("Test \"Anfuehrung\" \\ Ende");step();ck(ArraySize(g_events)==0,"App: Status und Meldung angekommen");ck(P.on&&!AppPaused(),"App: ohne Befehl bleibt alles offen");
+  act("{\"action\":\"risk\",\"value\":0.1}");step();ck(fabs(RiskPct()-0.1)<1e-9,"App: Risiko 0,1 % uebernommen");InpRiskPct=0.05;ck(fabs(RiskPct()-0.05)<1e-9,"App: nie mehr Risiko als in MT5");InpRiskPct=0.5;
+  act("{\"action\":\"close\"}");step();ck(!P.on,"App: Position geschlossen");ck(BlockReason()=="in der App pausiert","App: danach pausiert");
+  P={true,true,0.05,px,px-300,px+600,nowT,1};step();ck(P.on,"App: alter Schliessbefehl wirkt nur einmal");
+  InpAppKey="falsch";P.on=false;step();ck(AppPaused(),"App: Pause bleibt ohne Verbindung bestehen");InpAppKey=getenv("BOT_KEY");
+  act("{\"action\":\"resume\"}");step();ck(!AppPaused(),"App: Fortsetzen");P={true,false,0.05,px,px+300,px-600,nowT,1};step();}
  return bad;}
  if(mode=="edge"){InpInitialBalance=1e7;InpFirmMaxPct=95;InpFirmDailyPct=50;InpDayStopPct=40;InpTrailing=false;InpPhase=PHASE_FUNDED;InpDayProfitCapPct=100;
   size_t ed[3]={2000,at(2024),B.size()};const char*n[2]={"2021-23","2024-26"};

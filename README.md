@@ -5,6 +5,7 @@
 > **Noch nicht für echte Orders geeignet.** Der Risikoschutz funktioniert in der Simulation, die Einstiegsstrategie macht dort aber Verlust. Keine Gewinngarantie.
 
 - Einrichtung: [ANLEITUNG.md](ANLEITUNG.md)
+- Handy-App: [app/README.md](app/README.md)
 - Tests: `tests/run.sh` (braucht g++, python3, curl; lädt beim ersten Mal Kursdaten)
 - Strategievergleich: `python3 tests/research.py tests/data` (braucht numpy)
 
