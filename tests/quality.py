@@ -58,7 +58,7 @@ def features(t, p, v):
         z = lambda x: s * x; C15 = b15["c"]; q = {k: ema(C15, k) for k in (9, 20, 50, 200)}; m15 = (z(C15 - q[50]) > 0) & (z(q[20] - q[50]) > 0) & (z(q[50] - q[200]) > 0) & (z(q[50] - np.r_[q[50][:4], q[50][:-4]]) > 0)
         C5 = b5["c"]; w = {k: ema(C5, k) for k in (9, 20, 50)}; m5 = (z(w[9] - w[20]) > 0) & (z(w[20] - w[50]) > 0)
         lo, hi = (l, h) if s > 0 else (-h, -l); low10 = rmin(lo, 10); older = np.r_[np.full(10, np.nan), rmin(lo, 20)[:-10]]; brk = np.r_[np.full(1, np.nan), rmax(hi, 5)[:-1]]; res = np.r_[np.full(1, np.nan), rmax(hi, 240)[:-1]]
-        pull = z(rmin(z(e20) * 0 + (lo - z(e20)), 10)) if False else rmin(lo - z(e20), 10) <= 0  # Ruecklauf an den EMA 20 in den letzten 10 Kerzen
+        pull = rmin(lo - z(e20), 10) <= 0  # Ruecklauf an den EMA 20 in den letzten 10 Kerzen
         need = up(b15, m15, n).astype(bool) & up(b5, m5, n).astype(bool) & pull & (z(c - e9) > 0) & (z(prev - np.r_[e9[0], e9[:-1]]) <= 0) & (z(c - o) > 0) & (z(e20 - e50) > 0) & (v > va) & (z(mh) > 0)
         P = 15 + 5 * (up(b15, z(q[9] - q[20]) > 0, n)) + 5 * (z(c - vwap) > 0) + 10 + 5 * up(b5, z(macd(C5)) > 0, n) + 5 * up(b5, z(lab.rsi(C5, 14) - 50) > 0, n)
         r1 = z(rs - 50); P = P + 5 * ((r1 > 0) & (r1 < 20)) + 5 * (z(mh - mh1) > 0) + 5 * (np.abs(c - o) >= .5 * (h - l)) + np.where(v > 1.2 * va, 10, 5) + 10 * (low10 > older) + 5 * (z(c) > brk) + 5 * ((atr > .7 * base) & (atr < 2.5 * base)) + 0 * z(e200)
