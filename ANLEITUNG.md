@@ -1,6 +1,12 @@
 # PropGuardBot einrichten
 
 ## Installation (Windows-PC oder Windows-VPS)
+**Schnell:** MT5 installieren und einmal starten. Dann PowerShell öffnen (Startmenü, "PowerShell" eintippen) und diese Zeile ausführen. Sie lädt den Bot in MT5 und kompiliert ihn, danach weiter bei Schritt 4:
+```
+irm https://raw.githubusercontent.com/MrHacker567/mt5-trading-bot-fur-prop-firm-challenges/main/setup.ps1 | iex
+```
+
+**Von Hand:**
 1. MT5 öffnen und mit den Zugangsdaten der Prop-Firma einloggen. Das Passwort kommt nur dort hinein, nie in den Bot.
 2. F4 drücken (MetaEditor). `PropGuardBot.mq5` in den Ordner `MQL5/Experts` legen.
 3. Datei öffnen, F7 drücken. Unten muss "0 errors" stehen.
