@@ -15,7 +15,7 @@ MARKETS = {"GOLD": ("paxg", 0.00012, 0.06, 0.01), "BTC": ("btc", 0.0007, 0.20, 0
 def ny_offset(t):
     """Stunden UTC minus New York, US-Sommerzeit"""
     out = np.full(len(t), 5)
-    for y in range(2014, 2028):
+    for y in range(2010, 2028):
         a = datetime(y, 3, 1, tzinfo=timezone.utc); d = 1 + (6 - a.weekday()) % 7 + 7
         b = datetime(y, 11, 1, tzinfo=timezone.utc); e = 1 + (6 - b.weekday()) % 7
         out[(t >= ts(y, 3) + (d - 1) * DAY + 7 * 3600) & (t < ts(y, 11) + (e - 1) * DAY + 6 * 3600)] = 4

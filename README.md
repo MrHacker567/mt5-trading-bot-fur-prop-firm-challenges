@@ -1,6 +1,6 @@
 # MT5 Trading Bot für Prop-Firm-Challenges
 
-`PropGuardBot.mq5` ist ein Expert Advisor für MetaTrader 5 mit striktem Risikoschutz (Tageslimit, Trailing-Gesamtlimit, Gewinnziel, Tagesgewinn-Deckel). Er handelt den US100 mit der Noise-Area-Strategie und zeigt für XAUUSD und BTCUSD nur Signale.
+`PropGuardBot.mq5` ist ein Expert Advisor für MetaTrader 5 mit striktem Risikoschutz (Tageslimit, Trailing-Gesamtlimit, Gewinnziel, Tagesgewinn-Deckel). Er handelt den US100 mit der Noise-Area-Strategie oder Gold mit einem ICC-Trendmodell. Für BTCUSD zeigt er nur Signale.
 
 > **Erst auf Demo testen.** Orders sind ab Werk aus. Keine Gewinngarantie.
 
@@ -23,6 +23,22 @@ Grenzen: statistisch nicht gesichert (t = 1,8 über alles), 2025 bei null, die J
 `tests/ndx_ict.py`: ICC, SMC, ICT und Rejection Block verlieren als feste Regeln auch auf dem US100.
 
 Daten: `git clone https://github.com/Darthh/Nasdaq-QQQ-Options-Data`, dann `python3 tests/ndx_data.py Nasdaq-QQQ-Options-Data/nasdaq100 tests/data/ndx` (braucht polars).
+
+## Gold ICC-Trend (H4)
+`tests/gold_trend.py` (Regelfamilie, andere Märkte), `tests/gold_account.py` (Kontomodell mit Mindestlot), `tests/us100.cpp` mit `data/xau` (echter Bot-Code). Daten: [Exness-M1 2011-26](https://github.com/Best6626840/xauusd-m1-data), umgerechnet mit `tests/xau_data.py`.
+
+- Bot-Code: etwa +0,25R je Trade, 14 von 16 Jahren im Plus (Minus 2018 und 2019).
+- Alle 9 Varianten der Familie sind über 2011-26 bei null oder im Plus. Einstieg 30 Minuten später ändert wenig.
+- Vorsicht: Die Regel wurde nachträglich aus 3401 auswertbaren Kombinationen gefunden (t etwa 3). Auf US100 und BTC funktioniert sie nicht, auf ETH teilweise.
+
+| Starts 2024-26, 1 Jahr | bestanden | gerissen | mind. 1 Payout |
+|---|---|---|---|
+| Gold 5K (Mindestlot 0,01) | 22 % | 0 % | 0 % |
+| Gold 25K | 66 % | 0 % | 6 % |
+| US100 5K | 56 % | 0 % | 48 % |
+| US100 5K, 2 Jahre Zeit (nur 24 überlappende Starts) | 100 % | 0 % | 96 % |
+
+Noise Area, Tageszeiten, Wochentage und Tagesmomentum bringen auf Gold keinen stabilen Vorteil (`tests/gold_ideas.py`).
 
 ## Sweep-Strategie auf Gold und BTC (nur Signale)
 Simulation 2021 bis 2026, 5K-Konto, 0,5 % Risiko pro Trade, Limits 3 % / 6 % trailing, Ziel 5 %. Gold über den Ersatzkurs PAXG, Spreads geschätzt.

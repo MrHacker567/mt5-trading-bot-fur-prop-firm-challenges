@@ -4,7 +4,7 @@
 1. MT5 öffnen und mit den Zugangsdaten der Prop-Firma einloggen. Das Passwort kommt nur dort hinein, nie in den Bot.
 2. F4 drücken (MetaEditor). `PropGuardBot.mq5` in den Ordner `MQL5/Experts` legen.
 3. Datei öffnen, F7 drücken. Unten muss "0 errors" stehen.
-4. In MT5 den **US100-Chart auf M5** öffnen (heißt je nach Broker US100, NAS100 oder USTEC) und den Bot daraufziehen. Auf XAUUSD und BTCUSD ist er möglich, zeigt dort aber nur Signale.
+4. In MT5 den **US100-Chart auf M5** öffnen (heißt je nach Broker US100, NAS100 oder USTEC) und den Bot daraufziehen. Für Gold stattdessen den **XAUUSD-Chart** nehmen. Auf BTCUSD zeigt er nur Signale.
    Im Chart einmal ganz nach links scrollen, damit MT5 mindestens 6 Wochen M5-Kerzen lädt.
 5. Einstellungen ausfüllen (siehe "Pflicht-Einstellungen") und den Knopf "Algo Trading" einschalten.
 
@@ -27,6 +27,7 @@ Push-Nachrichten kommen über die offizielle MT5-Handy-App: deren MetaQuotes-ID 
 | InpAccountLogin | Kontonummer. Auf jedem anderen Konto startet der Bot nicht. |
 | InpInitialBalance | Startgröße, z. B. 5000 |
 | InpKnownPeak | Höchste Equity bisher, falls auf dem Konto schon gehandelt wurde |
+| InpRoomLeft | Nur zur Rettung: Restabstand zum Gesamtlimit laut Dashboard, z. B. 60. Sonst 0. |
 | InpAllowTrading | false = nur Signale anzeigen, true = echte Orders |
 | InpPhase | Challenge oder Funded |
 
@@ -48,7 +49,16 @@ Bei mehreren Phasen für jede Phase das passende Ziel setzen.
 - Funded: Bei 0,5 % Tagesgewinn schließt er und macht Feierabend. Das hilft bei der Best-Day-Regel (bester Tag höchstens 20 %).
 - Kein Grid, Martingale, Hedging oder Nachkaufen.
 
-**XAUUSD und BTCUSD:** nur Signale, keine Orders. Alle getesteten Strategien haben dort verloren.
+**Gold (XAUUSD), ICC-Trend auf H4**
+- Ausbruch über das letzte Swing-Hoch, Korrektur um mindestens die Hälfte, Einstieg bei Fortsetzung. Nur in Richtung des Tagestrends, Short umgekehrt.
+- Der Stop zieht nach (Abstand 2R), kein Take Profit. Trades laufen über Tage, auch über das Wochenende. Etwa 25 Trades im Jahr.
+- Ist schon 0,01 Lot zu riskant, handelt er nicht. Auf 5K-Konten passiert das bei hohem Goldkurs oft.
+
+**Immer nur eine Position pro Konto.** Laufen US100 und Gold auf demselben Konto, wartet der eine auf den anderen. Getestet ist jeweils nur eine Strategie pro Konto.
+
+**Rettungsmodus** (`InpRoomLeft`): Pro Trade höchstens ein Drittel vom Rest, danach immer weniger. Den Wert einmal aus dem Dashboard eintragen und stehen lassen.
+
+**BTCUSD:** nur Signale, keine Orders. Dort haben alle getesteten Strategien verloren.
 
 ## Was du erwarten kannst
 Der Bot-Code auf US100-Daten, Thunderbolt-Regeln, 5K-Konto, je 1 Jahr:
@@ -59,7 +69,10 @@ Der Bot-Code auf US100-Daten, Thunderbolt-Regeln, 5K-Konto, je 1 Jahr:
 | 2020-23 | 73 % | 51 % | 74 $ |
 | 2024-26 | 56 % | 48 % | 74 $ |
 
-Bis zur bestandenen Challenge dauert es meist 3 bis 6 Monate. 2025 lag die Strategie bei null. Das ist keine Garantie, und der Vorteil kann verschwinden.
+Gold, 5K-Konto, Starts 2024-26: 22 % bestanden, 0 % Payout, weil die kleinste Position oft zu groß ist. Mit 25K-Konto 66 % bestanden, 6 % Payout.
+Rettung mit 60 $ Rest, Starts 2024-26: US100 16 % bestanden, Gold 8 %.
+
+Bis zur bestandenen Challenge dauert es auf US100 meist 3 bis 6 Monate. 2025 lag die Strategie bei null. Das ist keine Garantie, und der Vorteil kann verschwinden.
 
 ## Vor dem ersten echten Trade
 1. Strategietester (Strg+R): US100, M5, "Jeder Tick anhand realer Ticks", mindestens 1 Jahr. `InpTesterUtcOffset` an den Broker anpassen.

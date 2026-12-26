@@ -1,14 +1,15 @@
 //+------------------------------------------------------------------+
 //| PropGuardBot.mq5                                                 |
 //| US100: Noise-Area-Strategie (Zarattini, Aziz, Barbon 2024).      |
-//| Gold/BTC: Sweep + CISD, live nur als Signal (im Test Verlust).   |
+//| Gold: ICC auf H4 in Trendrichtung mit Trailing Stop.             |
+//| Andere: Sweep + CISD, live nur als Signal (im Test Verlust).     |
 //| Mit Risiko-Waechter fuer Prop-Konten. Keine Gewinngarantie.      |
 //|                                                                  |
 //| Der Bot braucht KEIN Passwort: Er laeuft im MT5-Terminal, in     |
 //| dem du bereits eingeloggt bist.                                  |
 //+------------------------------------------------------------------+
 #property copyright "Privater Bot"
-#property version   "2.00"
+#property version   "2.10"
 
 #include <Trade/Trade.mqh>
 
@@ -20,9 +21,10 @@ enum ENUM_PHASE
 
 enum ENUM_STRATEGY
   {
-   STRAT_AUTO  = 0, // Automatisch: US100 = Noise Area, sonst Sweep-Signale
+   STRAT_AUTO  = 0, // Automatisch: US100 = Noise Area, Gold = ICC-Trend, sonst Sweep-Signale
    STRAT_NOISE = 1, // Noise Area (nur fuer US100 getestet)
-   STRAT_SWEEP = 2  // Sweep + CISD (live nur Signale)
+   STRAT_SWEEP = 2, // Sweep + CISD (live nur Signale)
+   STRAT_TREND = 3  // ICC-Trend auf H4 (nur fuer Gold getestet)
   };
 
 enum ENUM_DAYS
@@ -39,6 +41,7 @@ input bool       InpAllowTrading    = false;   // Orders wirklich senden? (false
 input ENUM_PHASE InpPhase           = PHASE_CHALLENGE; // Kontophase
 input double     InpInitialBalance  = 0;       // Startgroesse des Kontos, z.B. 5000 (Pflicht)
 input double     InpKnownPeak       = 0;       // Bisher hoechste Equity (0 = Konto ist neu)
+input double     InpRoomLeft        = 0;       // Rettung: Restabstand zum Gesamtlimit in Kontowaehrung, z.B. 60 (0 = aus)
 input long       InpMagic           = 26122601; // Magic Number
 
 input group "2) Regeln der Prop-Firma (im Dashboard pruefen!)"
@@ -144,6 +147,13 @@ datetime UtcToNy(datetime utc)   { return utc - (IsUsDst(utc) ? 4 : 5) * 3600; }
 
 bool IsBtc() { return (StringFind(_Symbol, "BTC") == 0); }
 
+bool IsTrend()
+  {
+   if(InpStrategy != STRAT_AUTO)
+      return (InpStrategy == STRAT_TREND);
+   return (StringFind(_Symbol, "XAU") >= 0 || StringFind(_Symbol, "GOLD") >= 0);
+  }
+
 bool IsNoise()
   {
    if(InpStrategy != STRAT_AUTO)
@@ -153,7 +163,7 @@ bool IsNoise()
   }
 
 // Echte Orders gibt es nur fuer die Strategie, die den Test bestanden hat
-bool MaySend() { return (MQLInfoInteger(MQL_TESTER) || (InpAllowTrading && IsNoise())); }
+bool MaySend() { return (MQLInfoInteger(MQL_TESTER) || (InpAllowTrading && (IsNoise() || IsTrend()))); }
 
 //+------------------------------------------------------------------+
 //| Gespeicherter Zustand (ueberlebt Neustarts)                      |
@@ -308,7 +318,10 @@ double MyDayFloor()
 
 double MyTotalFloor()
   {
-   return FirmTotalFloor() + InpInitialBalance * InpTotalBufferPct / 100.0;
+   double buffer = InpInitialBalance * InpTotalBufferPct / 100.0;
+   if(InpRoomLeft > 0) // Rettung: kleiner Puffer, sonst bliebe nichts zum Handeln
+      buffer = MathMin(buffer, InpRoomLeft * 0.1);
+   return FirmTotalFloor() + buffer;
   }
 
 double TargetEquity()
@@ -389,6 +402,11 @@ void ManagePosition(ulong ticket)
       CloseOwn(ticket, "Tagesgewinn-Deckel erreicht");
       return;
      }
+   if(IsTrend())
+     {
+      TrailStop(ticket); // haelt ueber Nacht, Ausstieg nur ueber den nachgezogenen Stop
+      return;
+     }
    datetime opened = UtcToNy(ServerToUtc((datetime)PositionGetInteger(POSITION_TIME)));
    datetime now    = UtcToNy(ServerToUtc(ServerNow()));
    datetime flat   = opened - (opened % 86400) + InpFlatHour * 3600;
@@ -428,12 +446,12 @@ string BlockReason()
 //+------------------------------------------------------------------+
 //| Positionsgroesse                                                 |
 //+------------------------------------------------------------------+
-// Je naeher am Limit, desto kleiner: max. 1/5 des Restabstands
+// Je naeher am Limit, desto kleiner: max. 1/5 des Restabstands, im Rettungsmodus 1/3
 double RiskMoney()
   {
    double equity  = AccountInfoDouble(ACCOUNT_EQUITY);
    double risk    = InpInitialBalance * RiskPct() / 100.0;
-   double total   = (equity - MyTotalFloor()) / 5.0;
+   double total   = (equity - MyTotalFloor()) / (InpRoomLeft > 0 ? 3.0 : 5.0);
    double dayRoom = (equity - MyDayFloor()) * 0.8;
    return MathMax(0.0, MathMin(risk, MathMin(total, dayRoom)));
   }
@@ -802,6 +820,166 @@ void CheckNoise()
   }
 
 //+------------------------------------------------------------------+
+//| Gold: ICC auf H4 (Indication, Correction, Continuation)          |
+//+------------------------------------------------------------------+
+datetime g_lastH4 = 0;
+
+// Stop folgt dem besten Kurs im Abstand von 2R
+void TrailStop(ulong ticket)
+  {
+   double r = LoadState("trail_" + _Symbol, 0);
+   if(r <= 0)
+      return;
+   bool   isLong = (PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY);
+   double entry  = PositionGetDouble(POSITION_PRICE_OPEN);
+   double now    = SymbolInfoDouble(_Symbol, isLong ? SYMBOL_BID : SYMBOL_ASK);
+   double tick   = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
+   double sl     = PositionGetDouble(POSITION_SL);
+   if(now <= 0 || tick <= 0)
+      return;
+   double best = LoadState("best_" + _Symbol, entry);
+   if(isLong ? now > best : now < best)
+     {
+      best = now;
+      GlobalVariableSet(Key("best_" + _Symbol), best);
+     }
+   double want = isLong ? best - 2.0 * r : best + 2.0 * r;
+   want = NormalizeDouble(MathRound(want / tick) * tick, _Digits);
+   // nur nachziehen, wenn es sich lohnt, damit der Broker nicht mit Aenderungen ueberflutet wird
+   if(isLong ? want > sl + 0.05 * r : want < sl - 0.05 * r)
+      if(!trade.PositionModify(ticket, want, PositionGetDouble(POSITION_TP)))
+         Print("PropGuard: Stop nachziehen fehlgeschlagen (", trade.ResultRetcodeDescription(), ")");
+  }
+
+// Tagestrend: letzter Tagesschluss ueber oder unter dem EMA 20
+int DayTrend()
+  {
+   MqlRates d[];
+   ArraySetAsSeries(d, true);
+   int count = CopyRates(_Symbol, PERIOD_D1, 1, 150, d);
+   if(count < 60)
+      return 0;
+   double ema = d[count - 1].close;
+   for(int i = count - 2; i >= 0; i--)
+      ema += 2.0 / 21.0 * (d[i].close - ema);
+   return d[0].close > ema ? 1 : (d[0].close < ema ? -1 : 0);
+  }
+
+// 1. Ausbruch ueber das letzte Swing-Hoch, 2. Korrektur um die Haelfte, 3. Schluss ueber dem Hoch der Vorkerze
+int TrendSignal(double &stop)
+  {
+   MqlRates r[];
+   ArraySetAsSeries(r, true);
+   int count = CopyRates(_Symbol, PERIOD_H4, 1, 500, r);
+   if(count < 200)
+      return 0;
+   double sh = 0, sl = 0, leg0 = 0, leg1 = 0, ext = 0;
+   int    ih = 0, il = 0, dir = 0, age = 0, sig = 0;
+   bool   corr = false;
+   double atr = r[count - 1].high - r[count - 1].low;
+   for(int i = count - 2; i >= 0; i--) // alt nach neu
+     {
+      sig = 0;
+      atr += 2.0 / 28.0 * (MathMax(r[i].high, r[i + 1].close) - MathMin(r[i].low, r[i + 1].close) - atr);
+      if(i > count - 6)
+         continue;
+      int m = i + 2; // Swing steht erst nach 2 weiteren Kerzen fest
+      if(r[m].high >= r[m + 2].high && r[m].high >= r[m + 1].high && r[m].high >= r[m - 1].high && r[m].high >= r[m - 2].high)
+        {
+         sh = r[m].high;
+         ih = m;
+        }
+      if(r[m].low <= r[m + 2].low && r[m].low <= r[m + 1].low && r[m].low <= r[m - 1].low && r[m].low <= r[m - 2].low)
+        {
+         sl = r[m].low;
+         il = m;
+        }
+      if(dir != 0)
+        {
+         age++;
+         bool up = (dir > 0);
+         if(!corr && (up ? r[i].high > leg1 : r[i].low < leg1))
+            leg1 = up ? r[i].high : r[i].low;
+         double half = (leg0 + leg1) / 2.0;
+         if(!corr && (up ? r[i].low <= half : r[i].high >= half))
+           {
+            corr = true;
+            ext  = up ? r[i].low : r[i].high;
+           }
+         if(corr)
+            ext = up ? MathMin(ext, r[i].low) : MathMax(ext, r[i].high);
+         if((up ? r[i].close < leg0 : r[i].close > leg0) || age > 60)
+            dir = 0;
+         else
+            if(corr && (up ? r[i].close > r[i + 1].high : r[i].close < r[i + 1].low))
+              {
+               sig  = dir;
+               stop = up ? ext - 0.1 * atr : ext + 0.1 * atr;
+               dir  = 0;
+              }
+        }
+      bool breakUp   = (sh > 0 && r[i].close > sh);
+      bool breakDown = (sl > 0 && r[i].close < sl);
+      if(!breakUp && !breakDown)
+         continue;
+      int from = breakUp ? il : ih; // Beginn der Bewegung
+      if(breakUp)
+         sh = 0;
+      else
+         sl = 0;
+      if(from <= i || from - i > 100)
+         continue;
+      double start = breakUp ? r[from].low : r[from].high;
+      for(int k = from; k > i; k--)
+         start = breakUp ? MathMin(start, r[k].low) : MathMax(start, r[k].high);
+      dir  = breakUp ? 1 : -1;
+      leg0 = start;
+      leg1 = breakUp ? r[i].high : r[i].low;
+      age  = 0;
+      corr = false;
+     }
+   return sig;
+  }
+
+void CheckTrend()
+  {
+   datetime bar = iTime(_Symbol, PERIOD_H4, 0);
+   if(bar == 0 || bar == g_lastH4)
+      return;
+   bool first = (g_lastH4 == 0);
+   g_lastH4 = bar;
+   if(first)
+      return;
+   double sl  = 0;
+   int    sig = TrendSignal(sl);
+   if(sig == 0 || sig != DayTrend())
+     {
+      g_status = "Gold: wartet auf Ausbruch, Korrektur und Fortsetzung (H4)";
+      return;
+     }
+   string block = BlockReason();
+   if(block != "")
+     {
+      g_status = block;
+      return;
+     }
+   double entry = SymbolInfoDouble(_Symbol, sig > 0 ? SYMBOL_ASK : SYMBOL_BID);
+   double tick  = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
+   double dist  = sig > 0 ? entry - sl : sl - entry;
+   double cost  = SymbolInfoDouble(_Symbol, SYMBOL_ASK) - SymbolInfoDouble(_Symbol, SYMBOL_BID);
+   if(entry <= 0 || tick <= 0 || dist <= 0 || cost > dist * 0.1)
+     {
+      g_status = "Signal verworfen: Stop oder Spread passt nicht";
+      return;
+     }
+   dist = MathMax(dist, entry * 0.0008);
+   sl   = sig > 0 ? entry - dist : entry + dist;
+   GlobalVariableSet(Key("trail_" + _Symbol), dist);
+   GlobalVariableSet(Key("best_" + _Symbol), entry);
+   SendOrder(sig > 0, entry, NormalizeDouble(MathRound(sl / tick) * tick, _Digits), 0);
+  }
+
+//+------------------------------------------------------------------+
 //| Anzeige im Chart                                                 |
 //+------------------------------------------------------------------+
 void ShowPanel()
@@ -926,6 +1104,8 @@ int OnInit()
       return Fail("InpAccountLogin passt nicht zum eingeloggten Konto.");
    if(InpInitialBalance <= 0)
       return Fail("InpInitialBalance (Startgroesse) fehlt.");
+   if(InpRoomLeft < 0 || InpRoomLeft > InpInitialBalance * InpFirmMaxPct / 100.0)
+      return Fail("InpRoomLeft kann nicht groesser als der erlaubte Gesamtverlust sein.");
    if(InpRiskPct <= 0 || InpRiskPct > 1.0 || InpRiskFundedPct <= 0 || InpRiskFundedPct > 1.0)
       return Fail("Das Risiko pro Trade muss zwischen 0 und 1 % liegen.");
    if(InpNoiseStop <= 0 || InpDayProfitCapPct <= 0)
@@ -948,7 +1128,14 @@ int OnInit()
    double equity  = AccountInfoDouble(ACCOUNT_EQUITY);
    double balance = AccountInfoDouble(ACCOUNT_BALANCE);
    g_lastBar = 0;
+   g_lastH4  = 0;
    g_peak = MathMax(LoadState("peak", 0), MathMax(InpKnownPeak, MathMax(equity, InpInitialBalance)));
+   // Rettung: aus dem Restabstand laut Dashboard den Hoechststand zurueckrechnen. Nur einmal je eingetragenem Wert.
+   if(InpRoomLeft > 0 && LoadState("room", 0) != InpRoomLeft)
+     {
+      g_peak = equity - InpRoomLeft + InpInitialBalance * InpFirmMaxPct / 100.0;
+      GlobalVariableSet(Key("room"), InpRoomLeft);
+     }
    long today  = (long)(ServerToUtc(ServerNow()) / 86400);
    g_dayKey    = (long)LoadState("day", 0);
    g_dayAnchor = LoadState("anchor", 0);
@@ -1025,6 +1212,9 @@ void OnTick()
    if(IsNoise())
       CheckNoise();
    else
-      CheckEntry();
+      if(IsTrend())
+         CheckTrend();
+      else
+         CheckEntry();
   }
 //+------------------------------------------------------------------+

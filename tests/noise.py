@@ -6,28 +6,29 @@ from numba import njit
 from lab import ts, DAY
 COST = 2.0  # Punkte Hin+Rueck: Spread etwa 1,4 plus Slippage
 
-def sessions(path):
-    a = np.loadtxt(path); t = a[:, 0].astype(np.int64); ny = t - lab.ny_offset(t) * 3600; mi = ny % DAY // 60 - 570; k = (mi >= 0) & (mi < 390); d = ny // DAY
-    days = np.unique(d[k]); O = np.full((len(days), 390), np.nan); C = O.copy(); A = O.copy(); H = O.copy(); L = O.copy(); i = np.searchsorted(days, d[k]); m = mi[k]
-    O[i, m] = a[k, 1]; H[i, m] = a[k, 2]; L[i, m] = a[k, 3]; C[i, m] = a[k, 4]; A[i, m] = a[k, 2:5].mean(1); ok = (np.isfinite(C).sum(1) >= 380) & np.isfinite(C[:, 0]); days, O, H, L, C, A = days[ok], O[ok], H[ok], L[ok], C[ok], A[ok]
+def sessions(path, start=570, size=390, full=0.974):
+    """Minutenkurse je Sitzung ab start (Minuten nach Mitternacht New York)"""
+    a = np.loadtxt(path); t = a[:, 0].astype(np.int64); ny = t - lab.ny_offset(t) * 3600 - start * 60; mi = ny % DAY // 60; k = mi < size; d = ny // DAY
+    days = np.unique(d[k]); O = np.full((len(days), size), np.nan); C = O.copy(); A = O.copy(); H = O.copy(); L = O.copy(); i = np.searchsorted(days, d[k]); m = mi[k]
+    O[i, m] = a[k, 1]; H[i, m] = a[k, 2]; L[i, m] = a[k, 3]; C[i, m] = a[k, 4]; A[i, m] = a[k, 2:5].mean(1); ok = (np.isfinite(C).sum(1) >= size * full) & np.isfinite(C[:, 0]); days, O, H, L, C, A = days[ok], O[ok], H[ok], L[ok], C[ok], A[ok]
     for X in (C, A):
-        for j in range(1, 390): X[:, j] = np.where(np.isnan(X[:, j]), X[:, j - 1], X[:, j])
+        for j in range(1, size): X[:, j] = np.where(np.isnan(X[:, j]), X[:, j - 1], X[:, j])
     O, H, L = (np.where(np.isnan(X), C, X) for X in (O, H, L)); return days, O, H, L, C, A
 
 @njit(cache=True)
 def play(O, H, Lo, C, A, sig, pc, cost, mult, sl):
     """Gewinn in Punkten je Minute (realisiert + offen) und Liste der Trades. sl: harter Stop in Punkten je Tag (0 = ohne)"""
-    n = len(O); path = np.zeros((n, 390)); T = np.zeros((n * 13, 4)); k = 0
+    n, N = O.shape; path = np.zeros((n, N)); T = np.zeros((n * 60, 4)); k = 0
     for d in range(n):
         if np.isnan(sig[d, 0]) or np.isnan(pc[d]): continue
         op = O[d, 0]; hi, lo = max(op, pc[d]), min(op, pc[d]); pos = 0; e = 0.0; real = 0.0; vw = 0.0; m0 = 0
-        for m in range(390):
+        for m in range(N):
             vw += (A[d, m] - vw) / (m + 1)
             if pos != 0 and sl[d] > 0 and ((Lo[d, m] <= e - sl[d]) if pos > 0 else (H[d, m] >= e + sl[d])):
                 q = min(e - sl[d], O[d, m]) if pos > 0 else max(e + sl[d], O[d, m]); real += pos * (q - e) - cost / 2
                 T[k, 0] = d; T[k, 1] = pos * (q - e) - cost; T[k, 2] = pos; T[k, 3] = e; k += 1; pos = 0
             path[d, m] = real + pos * (C[d, m] - e)
-            last = m == 389
+            last = m == N - 1
             if not last and (m + 1) % 30: continue
             U = hi * (1 + mult * sig[d, m]); L = lo * (1 - mult * sig[d, m]); c = C[d, m]; px = c if last else O[d, m + 1]; want = pos
             if pos == 1 and c < max(U, vw) or pos == -1 and c > min(L, vw): want = 0
@@ -45,8 +46,8 @@ def account(P, s, e, rc, rf, cap, bestday=0.2, split=0.8):
     """P: Tagesverlauf in Einheiten der Tagesschwankung. rc/rf: Risiko Challenge/Funded. cap: Tagesgewinn-Deckel Funded in % (0 = ohne)"""
     ph = 0; bal = peak = 100.0; gain = best = 0.0; n = 0; paid = 0.0; dd = -1
     for d in range(s, e):
-        anchor = bal; risk = rf if ph else rc; r = P[d, 389] * risk
-        for m in range(390):
+        anchor = bal; risk = rf if ph else rc; r = P[d, -1] * risk
+        for m in range(P.shape[1]):
             x = P[d, m] * risk; eq = bal + x; peak = max(peak, eq)
             if eq <= max(min(peak - 6, 100.0), anchor - 3): return (2 if ph else 1), n, paid, dd
             if ph and cap > 0 and x >= cap or not ph and eq >= 105.1: r = x; break  # Deckel bzw. Ziel: sofort schliessen

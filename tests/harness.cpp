@@ -9,7 +9,7 @@ enum{MQL_TESTER,ACCOUNT_LOGIN,TERMINAL_CONNECTED,SYMBOL_TRADE_STOPS_LEVEL,POSITI
 enum{DEAL_ENTRY_IN,DEAL_ENTRY_OUT};enum{DEAL_TYPE_BUY,DEAL_TYPE_SELL,DEAL_TYPE_BALANCE};
 enum DP{DEAL_PROFIT,DEAL_SWAP,DEAL_COMMISSION};enum AD{ACCOUNT_EQUITY,ACCOUNT_BALANCE,ACCOUNT_MARGIN_FREE};enum PD{POSITION_SL,POSITION_TP,POSITION_VOLUME,POSITION_PRICE_OPEN,POSITION_PROFIT};enum PS{POSITION_SYMBOL};
 enum SD{SYMBOL_BID,SYMBOL_ASK,SYMBOL_VOLUME_STEP,SYMBOL_VOLUME_MIN,SYMBOL_VOLUME_MAX,SYMBOL_TRADE_TICK_SIZE};
-enum ENUM_ORDER_TYPE{ORDER_TYPE_BUY,ORDER_TYPE_SELL};enum{PERIOD_M5,PERIOD_D1};enum{TIME_DATE=1,TIME_MINUTES=2};
+enum ENUM_ORDER_TYPE{ORDER_TYPE_BUY,ORDER_TYPE_SELL};enum{PERIOD_M5,PERIOD_D1,PERIOD_H4};enum{TIME_DATE=1,TIME_MINUTES=2};
 enum{TRADE_RETCODE_DONE=10009,TRADE_RETCODE_DONE_PARTIAL,TRADE_RETCODE_PLACED=10008};enum{INIT_SUCCEEDED,INIT_PARAMETERS_INCORRECT};
 const string _Symbol="BTCUSD";const double _Point=0.01;const int _Digits=2;
 struct Bar{long t;double o,h,l,c;};vector<Bar> B;vector<double> DH,DL;vector<int> dayIdx;
@@ -49,7 +49,7 @@ int PositionsTotal(){return P.on;}int OrdersTotal(){return 0;}ulong PositionGetT
 bool OrderCalcProfit(ENUM_ORDER_TYPE t,string,double l,double a,double b,double&o){o=(t==ORDER_TYPE_BUY?b-a:a-b)*l;return true;}bool OrderCalcMargin(ENUM_ORDER_TYPE,string,double l,double e,double&m){m=l*e/30;return true;}
 int CopyRates(string,int,int s,int n,Arr<MqlRates>&r){r.v.clear();for(int i=0;i<n&&(long)cur-s-i>=0;i++){auto&b=B[cur-s-i];r.v.push_back({b.t,b.o,b.h,b.l,b.c});}return r.v.size();}
 double iHigh(string,int,int s){int d=dayIdx[cur]-s;return d<0?0:DH[d];}double iLow(string,int,int s){int d=dayIdx[cur]-s;return d<0?0:DL[d];}long iTime(string,int,int){return B[cur].t;}void EventSetTimer(int){}void EventKillTimer(){}
-struct CTrade{void SetExpertMagicNumber(long){}void SetTypeFillingBySymbol(string){}void SetDeviationInPoints(int){}bool PositionClose(ulong){closeAt(P.buy?bid():ask());return true;}string ResultRetcodeDescription(){return "";}uint ResultRetcode(){return TRADE_RETCODE_DONE;}
+struct CTrade{bool PositionModify(ulong,double sl,double){P.sl=sl;return true;}void SetExpertMagicNumber(long){}void SetTypeFillingBySymbol(string){}void SetDeviationInPoints(int){}bool PositionClose(ulong){closeAt(P.buy?bid():ask());return true;}string ResultRetcodeDescription(){return "";}uint ResultRetcode(){return TRADE_RETCODE_DONE;}
 bool op(bool b,double l,double sl,double tp){double e=b?ask():bid();P={true,b,l,e,sl,tp,nowT,fabs(e-sl)*l};D.push_back({nowT,0,0});return true;}bool Buy(double l,string,double,double s,double t,string){return op(true,l,s,t);}bool Sell(double l,string,double,double s,double t,string){return op(false,l,s,t);}};
 #include "ea.inc"
 long srv(long u){return u+7200+(IsUsDst(u)?3600:0);}
@@ -94,6 +94,7 @@ if(mode=="check"){int bad=0;auto ck=[&](bool ok,const char*n){printf("%s %s\n",o
  InpCommissionPct=0.04;ck(fabs(CalcLots(true,60000,59900,25)-0.2)<1e-9,"BTC-Kommission im Risiko (25/(100+24)=0.20)");
  InpPhase=PHASE_FUNDED;fresh(5000);P={true,true,1,px-40,px-900,0,nowT,1};Guard();ck(!P.on&&BlockReason().find("Tagesgewinn")==0,"Funded: Deckel schliesst und sperrt den Tag");bal=5000;ck(BlockReason()!="","Funded: Deckel bleibt bis zum naechsten Tag");InpPhase=PHASE_CHALLENGE;
  g_live=true;InpAllowTrading=true;ck(!MaySend(),"BTC/Gold live nur Signale");InpStrategy=STRAT_NOISE;ck(MaySend(),"Noise Area darf handeln");InpAllowTrading=false;ck(!MaySend(),"ohne Freigabe keine Orders");InpStrategy=STRAT_AUTO;g_live=false;
+ {P.on=false;D.clear();GV.clear();bal=4760;InpRoomLeft=60;OnInit();ck(fabs(FirmTotalFloor()-4700)<1e-6,"Rettung: Limit 60 unter dem Kontostand");ck(RiskMoney()<=18.01&&RiskMoney()>10,"Rettung: hoechstens 1/3 vom Rest");bal=4800;UpdateState();OnInit();ck(fabs(FirmTotalFloor()-4700)<1e-6,"Rettung: Neustart verschiebt das Limit nicht");InpRoomLeft=0;}
  if(getenv("APP_URL")){ // echter Abgleich mit dem lokal laufenden App-Server
   g_url=getenv("APP_URL");InpAppUrl="https://test";InpAppKey=getenv("BOT_KEY");InpAccountLogin=1;g_live=true;auto act=[&](const char*j){string c=string("curl -s --noproxy '*' -X POST -H 'authorization: Bearer ")+getenv("APP_KEY")+"' -d '"+j+"' "+g_url+"/api/control >/dev/null";return system(c.c_str());};
   ck(fresh(5000)==INIT_SUCCEEDED,"App: Start mit Kontonummer");P={true,true,0.05,px,px-300,px+600,nowT,1};Notify("Test \"Anfuehrung\" \\ Ende");step();ck(ArraySize(g_events)==0,"App: Status und Meldung angekommen");ck(P.on&&!AppPaused(),"App: ohne Befehl bleibt alles offen");
