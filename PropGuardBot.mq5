@@ -1,0 +1,654 @@
+//+------------------------------------------------------------------+
+//| PropGuardBot.mq5                                                 |
+//| Liquidity Sweep + CISD auf M5, mit Risiko-Waechter fuer          |
+//| Prop-Firm-Konten. Keine Gewinngarantie.                          |
+//|                                                                  |
+//| Der Bot braucht KEIN Passwort: Er laeuft im MT5-Terminal, in     |
+//| dem du bereits eingeloggt bist.                                  |
+//+------------------------------------------------------------------+
+#property copyright "Privater Bot"
+#property version   "1.10"
+
+#include <Trade/Trade.mqh>
+
+enum ENUM_PHASE
+  {
+   PHASE_CHALLENGE = 0, // Challenge: stoppt beim Gewinnziel
+   PHASE_FUNDED    = 1  // Funded: Tagesgewinn wird begrenzt
+  };
+
+enum ENUM_DAYS
+  {
+   DAYS_AUTO    = 0, // Automatisch: BTC nur Wochenende, sonst Mo-Fr
+   DAYS_WEEK    = 1, // Montag bis Freitag
+   DAYS_WEEKEND = 2, // Samstag und Sonntag
+   DAYS_ALL     = 3  // Jeden Tag
+  };
+
+input group "1) Konto und Sicherheit"
+input long       InpAccountLogin    = 0;       // Erlaubte Kontonummer (Pflicht im Live-Betrieb)
+input bool       InpAllowTrading    = false;   // Orders wirklich senden? (false = nur Signale loggen)
+input ENUM_PHASE InpPhase           = PHASE_CHALLENGE; // Kontophase
+input double     InpInitialBalance  = 0;       // Startgroesse des Kontos, z.B. 5000 (Pflicht)
+input double     InpKnownPeak       = 0;       // Bisher hoechste Equity (0 = Konto ist neu)
+input long       InpMagic           = 26122601; // Magic Number
+
+input group "2) Regeln der Prop-Firma (im Dashboard pruefen!)"
+input double     InpTargetPct       = 5.0;     // Gewinnziel %
+input double     InpFirmDailyPct    = 3.0;     // Max. Tagesverlust %
+input double     InpFirmMaxPct      = 6.0;     // Max. Gesamtverlust %
+input bool       InpTrailing        = true;    // Gesamtverlust zieht nach (trailing)
+
+input group "3) Eigenes Risiko"
+input double     InpRiskPct         = 0.5;     // Risiko pro Trade % der Startgroesse
+input int        InpMaxTradesDay    = 2;       // Max. Trades pro Tag
+input int        InpMaxLossesDay    = 2;       // Schluss nach x Verlusten am Tag
+input double     InpDayStopPct      = 1.0;     // Eigener Tagesstopp %
+input double     InpTotalBufferPct  = 1.0;     // Abstand zum Gesamtlimit %
+input double     InpDayProfitCapPct = 1.0;     // Funded: ab diesem Tagesgewinn % keine neuen Trades
+input double     InpCommissionLot   = 5.0;     // Kommission pro Lot (Gold/Forex, Kontowaehrung)
+input double     InpCommissionPct   = 0.04;    // Kommission in % des Werts (nur BTC)
+
+input group "4) Strategie (Zeiten in New York)"
+input ENUM_DAYS  InpDays            = DAYS_AUTO; // Handelstage
+input bool       InpUseLondon       = false;   // London 02:00-05:00 handeln
+input bool       InpUseNewYork      = true;    // New York 09:30-11:00 handeln
+input double     InpRR              = 2.0;     // Take Profit als Vielfaches des Risikos
+input int        InpSweepBars       = 6;       // Sweep darf max. x M5-Kerzen alt sein
+input double     InpMinStopAtr      = 1.0;     // Min. Stop in ATR
+input double     InpMaxStopAtr      = 4.0;     // Max. Stop in ATR
+input double     InpMaxSpreadPct    = 15.0;    // Max. Spread in % des Stops
+input int        InpFlatHour        = 16;      // Position schliessen um (New York)
+
+input group "5) Zeit im Strategietester"
+input int        InpTesterUtcOffset = 2;       // Serverzeit minus UTC im Winter (nur Tester)
+input bool       InpTesterUsDst     = true;    // Server stellt mit US-Sommerzeit um (nur Tester)
+
+CTrade   trade;
+datetime g_lastBar   = 0;
+double   g_peak      = 0;   // hoechste Equity seit Kontostart
+double   g_dayAnchor = 0;   // max(Balance, Equity) um 00:00 UTC
+long     g_dayKey    = 0;   // UTC-Tag
+string   g_status    = "";
+
+//+------------------------------------------------------------------+
+//| Zeit                                                             |
+//+------------------------------------------------------------------+
+datetime MakeDate(int year, int mon, int day, int hour)
+  {
+   MqlDateTime d;
+   ZeroMemory(d);
+   d.year = year;
+   d.mon  = mon;
+   d.day  = day;
+   d.hour = hour;
+   return StructToTime(d);
+  }
+
+// US-Sommerzeit: 2. Sonntag im Maerz 07:00 UTC bis 1. Sonntag im November 06:00 UTC
+bool IsUsDst(datetime utc)
+  {
+   MqlDateTime n;
+   TimeToStruct(utc, n);
+   MqlDateTime m;
+   TimeToStruct(MakeDate(n.year, 3, 1, 0), m);
+   int marchDay = 1 + (7 - m.day_of_week) % 7 + 7;
+   TimeToStruct(MakeDate(n.year, 11, 1, 0), m);
+   int novDay = 1 + (7 - m.day_of_week) % 7;
+   return (utc >= MakeDate(n.year, 3, marchDay, 7) && utc < MakeDate(n.year, 11, novDay, 6));
+  }
+
+int ServerOffsetSec()
+  {
+   if(MQLInfoInteger(MQL_TESTER))
+     {
+      int off = InpTesterUtcOffset * 3600;
+      if(InpTesterUsDst && IsUsDst(TimeCurrent() - off))
+         off += 3600;
+      return off;
+     }
+   // Live: auf halbe Stunden runden, damit kleine PC-Uhrfehler nicht stoeren
+   return (int)MathRound((double)(TimeTradeServer() - TimeGMT()) / 1800.0) * 1800;
+  }
+
+datetime ServerNow()
+  {
+   if(MQLInfoInteger(MQL_TESTER))
+      return TimeCurrent();
+   return TimeTradeServer();
+  }
+
+datetime ServerToUtc(datetime t) { return t - ServerOffsetSec(); }
+datetime UtcToNy(datetime utc)   { return utc - (IsUsDst(utc) ? 4 : 5) * 3600; }
+
+bool IsBtc() { return (StringFind(_Symbol, "BTC") == 0); }
+
+//+------------------------------------------------------------------+
+//| Gespeicherter Zustand (ueberlebt Neustarts)                      |
+//+------------------------------------------------------------------+
+string Key(string name)
+  {
+   return "PGB_" + IntegerToString(AccountInfoInteger(ACCOUNT_LOGIN)) + "_" + name;
+  }
+
+double LoadState(string name, double def)
+  {
+   string k = Key(name);
+   return GlobalVariableCheck(k) ? GlobalVariableGet(k) : def;
+  }
+
+void SaveState()
+  {
+   GlobalVariableSet(Key("peak"), g_peak);
+   GlobalVariableSet(Key("anchor"), g_dayAnchor);
+   GlobalVariableSet(Key("day"), (double)g_dayKey);
+   GlobalVariablesFlush();
+  }
+
+//+------------------------------------------------------------------+
+//| Tageswerte aus der Kontohistorie                                 |
+//+------------------------------------------------------------------+
+double DealNet(ulong ticket)
+  {
+   return HistoryDealGetDouble(ticket, DEAL_PROFIT) + HistoryDealGetDouble(ticket, DEAL_SWAP)
+          + HistoryDealGetDouble(ticket, DEAL_COMMISSION);
+  }
+
+// Liefert false, wenn die Historie nicht lesbar ist. Dann wird nicht gehandelt.
+bool TodayStats(int &entries, int &losses, double &netAll)
+  {
+   entries = 0;
+   losses  = 0;
+   netAll  = 0;
+   datetime from = (datetime)(g_dayKey * 86400) + ServerOffsetSec();
+   if(!HistorySelect(from, ServerNow() + 86400))
+      return false;
+   int total = HistoryDealsTotal();
+   for(int i = 0; i < total; i++)
+     {
+      ulong t = HistoryDealGetTicket(i);
+      if(t == 0)
+         return false;
+      long type = HistoryDealGetInteger(t, DEAL_TYPE);
+      if(type != DEAL_TYPE_BUY && type != DEAL_TYPE_SELL)
+         continue; // Ein- und Auszahlungen sind kein Gewinn
+      double net = DealNet(t);
+      netAll += net;
+      if(HistoryDealGetInteger(t, DEAL_MAGIC) != InpMagic)
+         continue;
+      if(HistoryDealGetInteger(t, DEAL_ENTRY) == DEAL_ENTRY_IN)
+         entries++;
+      else
+         if(net < 0)
+            losses++;
+     }
+   return true;
+  }
+
+//+------------------------------------------------------------------+
+//| Risiko-Waechter                                                  |
+//+------------------------------------------------------------------+
+void UpdateState()
+  {
+   double equity  = AccountInfoDouble(ACCOUNT_EQUITY);
+   double balance = AccountInfoDouble(ACCOUNT_BALANCE);
+   if(equity <= 0)
+      return;
+   bool changed = false;
+   long key = (long)(ServerToUtc(ServerNow()) / 86400);
+   if(key > g_dayKey)
+     {
+      g_dayKey    = key;
+      g_dayAnchor = MathMax(equity, balance);
+      changed     = true;
+     }
+   // Gold- und BTC-Chart teilen sich den Hoechststand
+   double peak = MathMax(LoadState("peak", 0), MathMax(g_peak, equity));
+   if(equity >= peak && equity > g_peak)
+      changed = true;
+   g_peak = peak;
+   if(changed)
+      SaveState();
+  }
+
+// Limits der Firma. Bei unklarer Formel zaehlt die strengere.
+double FirmDayFloor()
+  {
+   return MathMax(g_dayAnchor * (1.0 - InpFirmDailyPct / 100.0),
+                  g_dayAnchor - InpInitialBalance * InpFirmDailyPct / 100.0);
+  }
+
+double FirmTotalFloor()
+  {
+   double dist = InpInitialBalance * InpFirmMaxPct / 100.0;
+   if(!InpTrailing)
+      return InpInitialBalance - dist;
+   return MathMin(MathMax(g_peak, InpInitialBalance) - dist, InpInitialBalance);
+  }
+
+// Eigene, engere Grenzen: hier wird sofort geschlossen
+double MyDayFloor()
+  {
+   return MathMax(g_dayAnchor - InpInitialBalance * InpDayStopPct / 100.0, FirmDayFloor());
+  }
+
+double MyTotalFloor()
+  {
+   return FirmTotalFloor() + InpInitialBalance * InpTotalBufferPct / 100.0;
+  }
+
+double TargetEquity()
+  {
+   return InpInitialBalance * (1.0 + (InpTargetPct + 0.1) / 100.0);
+  }
+
+bool FindOwnPosition(ulong &ticket)
+  {
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+     {
+      ulong t = PositionGetTicket(i);
+      if(t > 0 && PositionGetInteger(POSITION_MAGIC) == InpMagic && PositionGetString(POSITION_SYMBOL) == _Symbol)
+        {
+         ticket = t;
+         return true;
+        }
+     }
+   return false;
+  }
+
+void CloseOwn(ulong ticket, string why)
+  {
+   Print("PropGuard: schliesse Position. Grund: ", why);
+   if(!trade.PositionClose(ticket))
+      Print("PropGuard: Schliessen fehlgeschlagen (", trade.ResultRetcodeDescription(), "), neuer Versuch folgt.");
+  }
+
+// Prueft eine offene Position bei jedem Tick
+void ManagePosition(ulong ticket)
+  {
+   double equity = AccountInfoDouble(ACCOUNT_EQUITY);
+   if(!PositionSelectByTicket(ticket))
+      return;
+   if(PositionGetDouble(POSITION_SL) <= 0)
+     {
+      CloseOwn(ticket, "Position ohne Stop Loss");
+      return;
+     }
+   if(equity <= MyDayFloor())
+     {
+      CloseOwn(ticket, "eigener Tagesstopp erreicht");
+      return;
+     }
+   if(equity <= MyTotalFloor())
+     {
+      CloseOwn(ticket, "Abstand zum Gesamtlimit unterschritten");
+      return;
+     }
+   if(InpPhase == PHASE_CHALLENGE && equity >= TargetEquity())
+     {
+      CloseOwn(ticket, "Gewinnziel erreicht");
+      return;
+     }
+   datetime opened = UtcToNy(ServerToUtc((datetime)PositionGetInteger(POSITION_TIME)));
+   datetime now    = UtcToNy(ServerToUtc(ServerNow()));
+   datetime flat   = opened - (opened % 86400) + InpFlatHour * 3600;
+   if(now >= flat)
+      CloseOwn(ticket, "Handelstag beendet");
+  }
+
+// Leerer Text = neue Trades erlaubt
+string BlockReason()
+  {
+   double equity  = AccountInfoDouble(ACCOUNT_EQUITY);
+   double balance = AccountInfoDouble(ACCOUNT_BALANCE);
+   if(InpPhase == PHASE_CHALLENGE && balance >= TargetEquity())
+      return "Gewinnziel erreicht, Bot handelt nicht mehr";
+   if(equity <= MyTotalFloor())
+      return "zu nah am Gesamtlimit";
+   if(equity <= MyDayFloor())
+      return "Tagesstopp erreicht";
+   if(PositionsTotal() > 0 || OrdersTotal() > 0)
+      return "Position oder Order offen";
+   int entries = 0;
+   int losses  = 0;
+   double net  = 0;
+   if(!TodayStats(entries, losses, net))
+      return "Historie nicht lesbar";
+   if(entries >= InpMaxTradesDay)
+      return "max. Trades fuer heute erreicht";
+   if(losses >= InpMaxLossesDay)
+      return "max. Verluste fuer heute erreicht";
+   if(InpPhase == PHASE_FUNDED && net >= InpInitialBalance * InpDayProfitCapPct / 100.0)
+      return "Tagesgewinn-Grenze erreicht (Best-Day-Regel)";
+   return "";
+  }
+
+//+------------------------------------------------------------------+
+//| Positionsgroesse                                                 |
+//+------------------------------------------------------------------+
+// Je naeher am Limit, desto kleiner: max. 1/8 des Restabstands
+double RiskMoney()
+  {
+   double equity  = AccountInfoDouble(ACCOUNT_EQUITY);
+   double risk    = InpInitialBalance * InpRiskPct / 100.0;
+   double total   = (equity - MyTotalFloor()) / 8.0;
+   double dayRoom = (equity - MyDayFloor()) * 0.8;
+   return MathMax(0.0, MathMin(risk, MathMin(total, dayRoom)));
+  }
+
+double CalcLots(bool isBuy, double entry, double sl, double riskMoney)
+  {
+   ENUM_ORDER_TYPE type = isBuy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+   double pnl = 0;
+   if(!OrderCalcProfit(type, _Symbol, 1.0, entry, sl, pnl) || pnl >= 0)
+      return 0;
+   double notional = 0; // Wert von 1 Lot in Kontowaehrung, aus einer Kursbewegung von 1 % berechnet
+   if(!OrderCalcProfit(ORDER_TYPE_BUY, _Symbol, 1.0, entry, entry * 1.01, notional))
+      return 0;
+   notional *= 100.0;
+   double commission = IsBtc() ? notional * InpCommissionPct / 100.0 : InpCommissionLot;
+   double lossPerLot = -pnl + commission;
+   double step   = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
+   double minLot = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
+   double maxLot = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX);
+   if(step <= 0 || lossPerLot <= 0)
+      return 0;
+   double lots = MathMin(MathFloor(riskMoney / lossPerLot / step + 1e-9) * step, maxLot);
+   if(lots < minLot - 1e-9)
+      return 0; // nie aufrunden: sonst waere das Risiko zu hoch
+   double margin = 0;
+   if(!OrderCalcMargin(type, _Symbol, lots, entry, margin) || margin > AccountInfoDouble(ACCOUNT_MARGIN_FREE) * 0.8)
+      return 0;
+   return NormalizeDouble(lots, 8);
+  }
+
+//+------------------------------------------------------------------+
+//| Strategie                                                        |
+//+------------------------------------------------------------------+
+bool IsTradingDay(int dayOfWeek)
+  {
+   bool weekend = (dayOfWeek == 0 || dayOfWeek == 6);
+   if(InpDays == DAYS_ALL)
+      return true;
+   if(InpDays == DAYS_WEEK)
+      return !weekend;
+   if(InpDays == DAYS_WEEKEND)
+      return weekend;
+   return IsBtc() ? weekend : !weekend;
+  }
+
+// Beginn der aktiven Session in New-York-Zeit, 0 = keine Session
+datetime SessionStart(datetime ny)
+  {
+   MqlDateTime d;
+   TimeToStruct(ny, d);
+   if(!IsTradingDay(d.day_of_week))
+      return 0;
+   int      minute   = d.hour * 60 + d.min;
+   datetime midnight = ny - (ny % 86400);
+   if(InpUseLondon && minute >= 120 && minute < 300)
+      return midnight + 120 * 60;
+   if(InpUseNewYork && minute >= 570 && minute < 660)
+      return midnight + 570 * 60;
+   return 0;
+  }
+
+// Sweep ueber (dir=-1) bzw. unter (dir=+1) ein Level, danach CISD zurueck.
+// r[0] ist die letzte geschlossene Kerze.
+bool SweepSignal(const MqlRates &r[], int count, int dir, double level, double &extreme)
+  {
+   if(level <= 0 || count < InpSweepBars + 12)
+      return false;
+   int idx = 0;
+   for(int i = 1; i < InpSweepBars; i++)
+     {
+      if(dir < 0 ? r[i].high > r[idx].high : r[i].low < r[idx].low)
+         idx = i;
+     }
+   extreme = dir < 0 ? r[idx].high : r[idx].low;
+   if(dir < 0 ? extreme <= level : extreme >= level)
+      return false; // kein Sweep
+   if(dir < 0 ? r[0].close >= level : r[0].close <= level)
+      return false; // nicht zurueck in der Range
+   // CISD: Eroeffnung der Kerzenserie, die in das Extrem gelaufen ist
+   int k = idx;
+   if(dir < 0 ? r[k].close <= r[k].open : r[k].close >= r[k].open)
+      k++;
+   double cisd = dir < 0 ? r[idx].low : r[idx].high;
+   for(int j = k; j < k + 8 && j < count; j++)
+     {
+      if(dir < 0 ? r[j].close <= r[j].open : r[j].close >= r[j].open)
+         break;
+      cisd = r[j].open;
+     }
+   if(dir < 0)
+      return (r[0].close < cisd && r[1].close >= MathMin(cisd, level));
+   return (r[0].close > cisd && r[1].close <= MathMax(cisd, level));
+  }
+
+void EnterTrade(bool isBuy, double extreme, double atr)
+  {
+   double ask    = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+   double bid    = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+   double spread = ask - bid;
+   double tick   = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
+   if(ask <= 0 || bid <= 0 || spread < 0 || tick <= 0 || atr <= 0)
+      return;
+   double entry = isBuy ? ask : bid;
+   double sl    = isBuy ? extreme - 0.1 * atr : extreme + 0.1 * atr + spread;
+   if(isBuy ? sl >= entry : sl <= entry)
+      return;
+   double dist = MathAbs(entry - sl);
+   if(dist < InpMinStopAtr * atr)
+     {
+      dist = InpMinStopAtr * atr;
+      sl   = isBuy ? entry - dist : entry + dist;
+     }
+   if(dist > InpMaxStopAtr * atr)
+     {
+      g_status = "Signal verworfen: Stop zu gross";
+      return;
+     }
+   if(spread > dist * InpMaxSpreadPct / 100.0)
+     {
+      g_status = "Signal verworfen: Spread zu hoch";
+      return;
+     }
+   double minDist = (double)SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * _Point;
+   if(dist <= minDist)
+     {
+      g_status = "Signal verworfen: Stop zu eng fuer den Broker";
+      return;
+     }
+   double tp = isBuy ? entry + dist * InpRR : entry - dist * InpRR;
+   sl = NormalizeDouble(MathRound(sl / tick) * tick, _Digits);
+   tp = NormalizeDouble(MathRound(tp / tick) * tick, _Digits);
+
+   double risk = RiskMoney();
+   double lots = CalcLots(isBuy, entry, sl, risk);
+   string info = StringFormat("%s %s Lots, Entry %s, SL %s, TP %s, Risiko max. %s",
+                              isBuy ? "BUY" : "SELL", DoubleToString(lots, 2), DoubleToString(entry, _Digits),
+                              DoubleToString(sl, _Digits), DoubleToString(tp, _Digits), DoubleToString(risk, 2));
+   if(lots <= 0)
+     {
+      g_status = "Signal verworfen: Mindestlot waere zu riskant oder Margin fehlt";
+      Print("PropGuard: ", g_status, " | ", info);
+      return;
+     }
+   if(!InpAllowTrading && !MQLInfoInteger(MQL_TESTER))
+     {
+      g_status = "TESTMODUS-Signal: " + info;
+      Print("PropGuard: ", g_status);
+      Alert("PropGuard ", g_status);
+      return;
+     }
+   bool sent = isBuy ? trade.Buy(lots, _Symbol, 0, sl, tp, "PropGuard") : trade.Sell(lots, _Symbol, 0, sl, tp, "PropGuard");
+   uint rc = trade.ResultRetcode();
+   if(sent && (rc == TRADE_RETCODE_DONE || rc == TRADE_RETCODE_DONE_PARTIAL || rc == TRADE_RETCODE_PLACED))
+      Print("PropGuard: Order ausgefuehrt: ", info);
+   else
+      Print("PropGuard: Order abgelehnt (", trade.ResultRetcodeDescription(), "): ", info);
+  }
+
+void CheckEntry()
+  {
+   datetime ny    = UtcToNy(ServerToUtc(ServerNow()));
+   datetime start = SessionStart(ny);
+   if(start == 0)
+     {
+      g_status = "wartet auf Session";
+      return;
+     }
+   string block = BlockReason();
+   if(block != "")
+     {
+      g_status = block;
+      return;
+     }
+   MqlRates r[];
+   ArraySetAsSeries(r, true);
+   int count = CopyRates(_Symbol, PERIOD_M5, 1, 300, r);
+   if(count < 60)
+     {
+      g_status = "zu wenig Kursdaten";
+      return;
+     }
+   double atr = 0;
+   for(int i = 0; i < 14; i++)
+      atr += MathMax(r[i].high, r[i + 1].close) - MathMin(r[i].low, r[i + 1].close);
+   atr /= 14.0;
+
+   // Range vor der Session: 18:00 Uhr Vortag bis Sessionbeginn (New York)
+   long     shift    = (long)(ServerNow() - ny); // Server minus New York
+   datetime rangeEnd = (datetime)(start + shift);
+   datetime rangeBeg = (datetime)(start - (start % 86400) - 6 * 3600 + shift);
+   double hi = 0;
+   double lo = 0;
+   for(int i = 0; i < count; i++)
+     {
+      if(r[i].time < rangeBeg || r[i].time >= rangeEnd)
+         continue;
+      if(hi == 0 || r[i].high > hi)
+         hi = r[i].high;
+      if(lo == 0 || r[i].low < lo)
+         lo = r[i].low;
+     }
+   double pdh = iHigh(_Symbol, PERIOD_D1, 1);
+   double pdl = iLow(_Symbol, PERIOD_D1, 1);
+
+   g_status = "Session aktiv, wartet auf Sweep + CISD";
+   double ext = 0;
+   if(SweepSignal(r, count, -1, hi, ext) || SweepSignal(r, count, -1, pdh, ext))
+      EnterTrade(false, ext, atr);
+   else
+      if(SweepSignal(r, count, 1, lo, ext) || SweepSignal(r, count, 1, pdl, ext))
+         EnterTrade(true, ext, atr);
+  }
+
+//+------------------------------------------------------------------+
+//| Anzeige im Chart                                                 |
+//+------------------------------------------------------------------+
+void ShowPanel()
+  {
+   if(MQLInfoInteger(MQL_TESTER))
+      return;
+   double equity = AccountInfoDouble(ACCOUNT_EQUITY);
+   string text = "PropGuardBot  |  ";
+   text += InpAllowTrading ? "LIVE" : "TESTMODUS (keine Orders)";
+   text += "\nEquity: " + DoubleToString(equity, 2);
+   if(InpPhase == PHASE_CHALLENGE)
+      text += "\nBis zum Ziel: " + DoubleToString(MathMax(0.0, TargetEquity() - equity), 2);
+   text += "\nLuft bis Tageslimit (Firma): " + DoubleToString(equity - FirmDayFloor(), 2);
+   text += "\nLuft bis Gesamtlimit (Firma): " + DoubleToString(equity - FirmTotalFloor(), 2);
+   text += "\nNew York: " + TimeToString(UtcToNy(ServerToUtc(ServerNow())), TIME_DATE | TIME_MINUTES);
+   text += "\nStatus: " + g_status;
+   Comment(text);
+  }
+
+//+------------------------------------------------------------------+
+//| Ereignisse                                                       |
+//+------------------------------------------------------------------+
+int Fail(string msg)
+  {
+   Alert("PropGuard startet nicht: ", msg);
+   return INIT_PARAMETERS_INCORRECT;
+  }
+
+int OnInit()
+  {
+   bool tester = (bool)MQLInfoInteger(MQL_TESTER);
+   if(!tester && InpAccountLogin != AccountInfoInteger(ACCOUNT_LOGIN))
+      return Fail("InpAccountLogin passt nicht zum eingeloggten Konto.");
+   if(InpInitialBalance <= 0)
+      return Fail("InpInitialBalance (Startgroesse) fehlt.");
+   if(InpRiskPct <= 0 || InpRiskPct > 1.0)
+      return Fail("InpRiskPct muss zwischen 0 und 1 liegen.");
+   if(InpDayStopPct <= 0 || InpDayStopPct >= InpFirmDailyPct)
+      return Fail("InpDayStopPct muss kleiner als das Tageslimit der Firma sein.");
+   if(InpTotalBufferPct <= 0 || InpTotalBufferPct >= InpFirmMaxPct)
+      return Fail("InpTotalBufferPct ist ungueltig.");
+   if(InpRR <= 0 || InpSweepBars < 2 || InpSweepBars > 40 || InpMinStopAtr <= 0 || InpMaxStopAtr < InpMinStopAtr
+      || InpMaxTradesDay < 1 || InpMaxLossesDay < 1 || InpFlatHour < 11 || InpFlatHour > 23)
+      return Fail("Strategie-Einstellungen sind ungueltig.");
+
+   trade.SetExpertMagicNumber(InpMagic);
+   trade.SetTypeFillingBySymbol(_Symbol);
+   trade.SetDeviationInPoints(50);
+
+   double equity  = AccountInfoDouble(ACCOUNT_EQUITY);
+   double balance = AccountInfoDouble(ACCOUNT_BALANCE);
+   g_lastBar = 0;
+   g_peak = MathMax(LoadState("peak", 0), MathMax(InpKnownPeak, MathMax(equity, InpInitialBalance)));
+   long today  = (long)(ServerToUtc(ServerNow()) / 86400);
+   g_dayKey    = (long)LoadState("day", 0);
+   g_dayAnchor = LoadState("anchor", 0);
+   if(g_dayKey != today || g_dayAnchor <= 0)
+     {
+      // Start mitten am Tag: Tagesanfang aus der Historie zurueckrechnen
+      g_dayKey = today;
+      int entries = 0;
+      int losses  = 0;
+      double net  = 0;
+      if(!TodayStats(entries, losses, net))
+         return Fail("Kontohistorie nicht lesbar.");
+      g_dayAnchor = MathMax(balance - net, MathMax(equity, balance));
+     }
+   SaveState();
+   EventSetTimer(1);
+   ShowPanel();
+   return INIT_SUCCEEDED;
+  }
+
+void OnDeinit(const int reason)
+  {
+   EventKillTimer();
+   Comment("");
+  }
+
+void Guard()
+  {
+   UpdateState();
+   ulong ticket = 0;
+   if(FindOwnPosition(ticket))
+      ManagePosition(ticket);
+  }
+
+void OnTimer()
+  {
+   if(TerminalInfoInteger(TERMINAL_CONNECTED))
+      Guard();
+   ShowPanel();
+  }
+
+void OnTick()
+  {
+   Guard();
+   datetime bar = iTime(_Symbol, PERIOD_M5, 0);
+   if(bar == 0 || bar == g_lastBar)
+      return;
+   bool first = (g_lastBar == 0);
+   g_lastBar = bar;
+   if(!first) // nach dem Start erst die naechste volle Kerze abwarten
+      CheckEntry();
+  }
+//+------------------------------------------------------------------+

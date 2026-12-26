@@ -1,0 +1,6 @@
+tests/build/
+tests/data/
+__pycache__/
+*.ex5
+*.log
+.env
