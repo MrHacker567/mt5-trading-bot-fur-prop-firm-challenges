@@ -9,7 +9,7 @@
 //| dem du bereits eingeloggt bist.                                  |
 //+------------------------------------------------------------------+
 #property copyright "Privater Bot"
-#property version   "2.20"
+#property version   "2.30"
 
 #include <Trade/Trade.mqh>
 
@@ -52,13 +52,13 @@ input bool       InpTrailing        = true;    // Gesamtverlust zieht nach (trai
 
 input group "3) Eigenes Risiko"
 input double     InpRiskPct         = 0.95;    // Challenge: Risiko pro Trade % der Startgroesse
-input double     InpRiskFundedPct   = 0.75;    // Funded: Risiko pro Trade %
+input double     InpRiskFundedPct   = 0;       // Funded: Risiko pro Trade % (0 = automatisch: Gold 0,95, sonst 0,75)
 input int        InpMaxTradesDay    = 4;       // Max. Trades pro Tag
 input int        InpMaxLossesDay    = 3;       // Schluss nach x Verlusten am Tag
 input double     InpDayStopPct      = 2.5;     // Eigener Tagesstopp %
 input double     InpTotalBufferPct  = 0;       // Abstand zum Gesamtlimit % (0 = automatisch: Gold 0,5, sonst 1)
 input double     InpRoomShare       = 0;       // Ein Trade riskiert hoechstens 1/x vom Restabstand (0 = automatisch: Gold 2, sonst 5)
-input double     InpDayProfitCapPct = 0;       // Funded: Tagesgewinn-Deckel %, danach Schluss (0 = automatisch: Gold 0,3, sonst 0,5)
+input double     InpDayProfitCapPct = 0.5;     // Funded: Tagesgewinn-Deckel %, danach Schluss (Best-Day-Regel)
 input double     InpCommissionLot   = 5.0;     // Kommission pro Lot (Gold/Forex, Kontowaehrung)
 input double     InpCommissionPct   = 0.04;    // Kommission in % des Werts (nur BTC)
 
@@ -167,7 +167,7 @@ bool IsNoise()
 // Automatische Werte aus dem Test. Gold braucht mehr Spielraum, weil 0,01 Lot dort schon viel riskiert.
 double BufferPct() { return InpTotalBufferPct > 0 ? InpTotalBufferPct : (IsTrend() ? 0.5 : 1.0); }
 double RoomShare() { return InpRoomShare > 0 ? InpRoomShare : (IsTrend() ? 2.0 : 5.0); }
-double DayCapPct() { return InpDayProfitCapPct > 0 ? InpDayProfitCapPct : (IsTrend() ? 0.3 : 0.5); }
+double FundedRiskPct() { return InpRiskFundedPct > 0 ? InpRiskFundedPct : (IsTrend() ? 0.95 : 0.75); }
 
 // Echte Orders gibt es nur fuer die Strategie, die den Test bestanden hat
 bool MaySend() { return (MQLInfoInteger(MQL_TESTER) || (InpAllowTrading && (IsNoise() || IsTrend()))); }
@@ -204,7 +204,7 @@ bool AppPaused() { return (AppOn() && LoadState("paused", 0) > 0); }
 
 double RiskPct()
   {
-   double own = InpPhase == PHASE_FUNDED ? InpRiskFundedPct : InpRiskPct;
+   double own = InpPhase == PHASE_FUNDED ? FundedRiskPct() : InpRiskPct;
    return AppOn() ? MathMin(own, LoadState("risk", own)) : own;
   }
 
@@ -343,7 +343,7 @@ bool DayCapReached()
       return false;
    if((long)LoadState("capday", 0) == g_dayKey)
       return true;
-   if(AccountInfoDouble(ACCOUNT_EQUITY) - g_dayAnchor < InpInitialBalance * DayCapPct() / 100.0)
+   if(AccountInfoDouble(ACCOUNT_EQUITY) - g_dayAnchor < InpInitialBalance * InpDayProfitCapPct / 100.0)
       return false;
    GlobalVariableSet(Key("capday"), (double)g_dayKey);
    return true;
@@ -872,8 +872,9 @@ int DayTrend()
    return d[0].close > ema ? 1 : (d[0].close < ema ? -1 : 0);
   }
 
-// 1. Ausbruch ueber das letzte Swing-Hoch, 2. Korrektur um die Haelfte, 3. Schluss ueber dem Hoch der Vorkerze
-int TrendSignal(double &stop)
+// 1. Ausbruch ueber das letzte Swing-Hoch, 2. Korrektur um den Anteil depth, 3. Schluss ueber dem Hoch der Vorkerze
+// side: so viele Kerzen links und rechts bestaetigen ein Swing
+int TrendSignal(double depth, int side, double &stop)
   {
    MqlRates r[];
    ArraySetAsSeries(r, true);
@@ -888,15 +889,24 @@ int TrendSignal(double &stop)
      {
       sig = 0;
       atr += 2.0 / 28.0 * (MathMax(r[i].high, r[i + 1].close) - MathMin(r[i].low, r[i + 1].close) - atr);
-      if(i > count - 6)
+      if(i > count - 2 - 2 * side)
          continue;
-      int m = i + 2; // Swing steht erst nach 2 weiteren Kerzen fest
-      if(r[m].high >= r[m + 2].high && r[m].high >= r[m + 1].high && r[m].high >= r[m - 1].high && r[m].high >= r[m - 2].high)
+      int  m = i + side; // Swing steht erst nach side weiteren Kerzen fest
+      bool isHigh = true;
+      bool isLow  = true;
+      for(int k = 1; k <= side; k++)
+        {
+         if(r[m].high < r[m + k].high || r[m].high < r[m - k].high)
+            isHigh = false;
+         if(r[m].low > r[m + k].low || r[m].low > r[m - k].low)
+            isLow = false;
+        }
+      if(isHigh)
         {
          sh = r[m].high;
          ih = m;
         }
-      if(r[m].low <= r[m + 2].low && r[m].low <= r[m + 1].low && r[m].low <= r[m - 1].low && r[m].low <= r[m - 2].low)
+      if(isLow)
         {
          sl = r[m].low;
          il = m;
@@ -907,8 +917,8 @@ int TrendSignal(double &stop)
          bool up = (dir > 0);
          if(!corr && (up ? r[i].high > leg1 : r[i].low < leg1))
             leg1 = up ? r[i].high : r[i].low;
-         double half = (leg0 + leg1) / 2.0;
-         if(!corr && (up ? r[i].low <= half : r[i].high >= half))
+         double back = leg1 - depth * (leg1 - leg0);
+         if(!corr && (up ? r[i].low <= back : r[i].high >= back))
            {
             corr = true;
             ext  = up ? r[i].low : r[i].high;
@@ -948,20 +958,88 @@ int TrendSignal(double &stop)
    return sig;
   }
 
+// Funded: Trend-Ausbrueche auf H1 (20/55/100 Kerzen, EMA 10/30, Vortageshoch/-tief), Kerzenschluss 02:00-12:00 New York
+int BreakoutSignal(int trend, double &dist)
+  {
+   MqlRates r[];
+   MqlRates d[];
+   ArraySetAsSeries(r, true);
+   ArraySetAsSeries(d, true);
+   int count = CopyRates(_Symbol, PERIOD_H1, 1, 500, r);
+   if(trend == 0 || count < 200 || CopyRates(_Symbol, PERIOD_D1, 1, 1, d) != 1)
+      return 0;
+   long shift = (long)(ServerNow() - UtcToNy(ServerToUtc(ServerNow())));
+   int  hour  = (int)(((long)r[0].time + 3600 - shift) % 86400 / 3600);
+   if(hour < 2 || hour >= 12)
+      return 0;
+   double atr  = r[count - 1].high - r[count - 1].low;
+   double fast = r[count - 1].close;
+   double slow = fast;
+   bool   was  = false;
+   bool   now  = false;
+   for(int i = count - 2; i >= 0; i--)
+     {
+      atr  += 2.0 / 28.0 * (MathMax(r[i].high, r[i + 1].close) - MathMin(r[i].low, r[i + 1].close) - atr);
+      fast += 2.0 / 11.0 * (r[i].close - fast);
+      slow += 2.0 / 31.0 * (r[i].close - slow);
+      was = now;
+      now = (trend > 0 ? fast > slow : fast <= slow);
+     }
+   dist = 1.8 * atr;
+   if(now && !was)
+      return trend;
+   double level = trend > 0 ? d[0].high : d[0].low;
+   if(trend > 0 ? r[0].close > level && r[1].close <= level : r[0].close < level && r[1].close >= level)
+      return trend;
+   double edge = trend > 0 ? r[1].high : r[1].low;   // Extrem der Kerzen 1..n
+   double old  = trend > 0 ? r[2].high : r[2].low;   // Extrem der Kerzen 2..n+1
+   for(int n = 2; n <= 100; n++)
+     {
+      edge = trend > 0 ? MathMax(edge, r[n].high) : MathMin(edge, r[n].low);
+      old  = trend > 0 ? MathMax(old, r[n + 1].high) : MathMin(old, r[n + 1].low);
+      if(n != 20 && n != 55 && n != 100)
+         continue;
+      if(trend > 0 ? r[0].close > edge && r[1].close <= old : r[0].close < edge && r[1].close >= old)
+         return trend;
+     }
+   return 0;
+  }
+
+datetime g_lastH1 = 0;
+
+// Challenge: ein Setup mit Trailing Stop, bringt am schnellsten zum Ziel.
+// Funded: elf Setups mit festem Ziel, viele aehnliche Gewinne passen besser zur Best-Day-Regel.
 void CheckTrend()
   {
-   datetime bar = iTime(_Symbol, PERIOD_H4, 0);
-   if(bar == 0 || bar == g_lastH4)
+   datetime barH4 = iTime(_Symbol, PERIOD_H4, 0);
+   datetime barH1 = iTime(_Symbol, PERIOD_H1, 0);
+   if(barH4 == 0 || barH1 == 0 || barH1 == g_lastH1)
       return;
-   bool first = (g_lastH4 == 0);
-   g_lastH4 = bar;
+   bool first = (g_lastH1 == 0);
+   bool newH4 = (barH4 != g_lastH4);
+   g_lastH1 = barH1;
+   g_lastH4 = barH4;
    if(first)
       return;
-   double sl  = 0;
-   int    sig = TrendSignal(sl);
-   if(sig == 0 || sig != DayTrend())
+   bool   funded = (InpPhase == PHASE_FUNDED);
+   int    trend  = DayTrend();
+   double sl     = 0;
+   double wide   = 0;
+   int    sig    = 0;
+   if(newH4 && trend != 0)
      {
-      g_status = "Gold: wartet auf Ausbruch, Korrektur und Fortsetzung (H4)";
+      sig = TrendSignal(0.5, 2, sl);
+      double depth[3] = {0.382, 0.5, 0.618};
+      for(int i = 0; funded && sig != trend && i < 6; i++)
+         sig = TrendSignal(depth[i / 2], i % 2 == 0 ? 2 : 5, sl);
+      if(sig != trend)
+         sig = 0;
+     }
+   if(sig == 0 && funded)
+      sig = BreakoutSignal(trend, wide);
+   if(sig == 0)
+     {
+      g_status = funded ? "Gold: wartet auf ein Trend-Setup (H1/H4)" : "Gold: wartet auf Ausbruch, Korrektur und Fortsetzung (H4)";
       return;
      }
    string block = BlockReason();
@@ -972,7 +1050,7 @@ void CheckTrend()
      }
    double entry = SymbolInfoDouble(_Symbol, sig > 0 ? SYMBOL_ASK : SYMBOL_BID);
    double tick  = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
-   double dist  = InpTrendStop * (sig > 0 ? entry - sl : sl - entry);
+   double dist  = wide > 0 ? wide : InpTrendStop * (sig > 0 ? entry - sl : sl - entry);
    double cost  = SymbolInfoDouble(_Symbol, SYMBOL_ASK) - SymbolInfoDouble(_Symbol, SYMBOL_BID);
    if(entry <= 0 || tick <= 0 || dist <= 0 || cost > dist * 0.1)
      {
@@ -981,9 +1059,12 @@ void CheckTrend()
      }
    dist = MathMax(dist, entry * 0.0008);
    sl   = sig > 0 ? entry - dist : entry + dist;
-   GlobalVariableSet(Key("trail_" + _Symbol), dist);
+   GlobalVariableSet(Key("trail_" + _Symbol), funded ? 0 : dist); // 0 = Stop bleibt fest
    GlobalVariableSet(Key("best_" + _Symbol), entry);
-   SendOrder(sig > 0, entry, NormalizeDouble(MathRound(sl / tick) * tick, _Digits), 0);
+   double tp = 0;
+   if(funded)
+      tp = NormalizeDouble(MathRound((entry + sig * 3.0 * dist) / tick) * tick, _Digits);
+   SendOrder(sig > 0, entry, NormalizeDouble(MathRound(sl / tick) * tick, _Digits), tp);
   }
 
 //+------------------------------------------------------------------+
@@ -1113,11 +1194,11 @@ int OnInit()
       return Fail("InpInitialBalance (Startgroesse) fehlt.");
    if(InpRoomLeft < 0 || InpRoomLeft > InpInitialBalance * InpFirmMaxPct / 100.0)
       return Fail("InpRoomLeft kann nicht groesser als der erlaubte Gesamtverlust sein.");
-   if(InpRiskPct <= 0 || InpRiskPct > 1.0 || InpRiskFundedPct <= 0 || InpRiskFundedPct > 1.0)
+   if(InpRiskPct <= 0 || InpRiskPct > 1.0 || InpRiskFundedPct < 0 || InpRiskFundedPct > 1.0)
       return Fail("Das Risiko pro Trade muss zwischen 0 und 1 % liegen.");
    if(RoomShare() < 2.0)
       return Fail("InpRoomShare muss 0 oder mindestens 2 sein.");
-   if(InpNoiseStop <= 0 || InpTrendStop <= 0 || InpTrendStop > 1.0 || InpDayProfitCapPct < 0)
+   if(InpNoiseStop <= 0 || InpTrendStop <= 0 || InpTrendStop > 1.0 || InpDayProfitCapPct <= 0)
       return Fail("InpNoiseStop, InpTrendStop oder InpDayProfitCapPct ist ungueltig.");
    if(InpDayStopPct <= 0 || InpDayStopPct >= InpFirmDailyPct)
       return Fail("InpDayStopPct muss kleiner als das Tageslimit der Firma sein.");
@@ -1138,6 +1219,7 @@ int OnInit()
    double balance = AccountInfoDouble(ACCOUNT_BALANCE);
    g_lastBar = 0;
    g_lastH4  = 0;
+   g_lastH1  = 0;
    g_peak = MathMax(LoadState("peak", 0), MathMax(InpKnownPeak, MathMax(equity, InpInitialBalance)));
    // Rettung: aus dem Restabstand laut Dashboard den Hoechststand zurueckrechnen. Nur einmal je eingetragenem Wert.
    if(InpRoomLeft > 0 && LoadState("room", 0) != InpRoomLeft)

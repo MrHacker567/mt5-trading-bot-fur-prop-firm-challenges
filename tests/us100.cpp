@@ -9,7 +9,7 @@ enum{MQL_TESTER,ACCOUNT_LOGIN,TERMINAL_CONNECTED,SYMBOL_TRADE_STOPS_LEVEL,POSITI
 enum{DEAL_ENTRY_IN,DEAL_ENTRY_OUT};enum{DEAL_TYPE_BUY,DEAL_TYPE_SELL,DEAL_TYPE_BALANCE};
 enum DP{DEAL_PROFIT,DEAL_SWAP,DEAL_COMMISSION};enum AD{ACCOUNT_EQUITY,ACCOUNT_BALANCE,ACCOUNT_MARGIN_FREE};enum PD{POSITION_SL,POSITION_TP,POSITION_VOLUME,POSITION_PRICE_OPEN,POSITION_PROFIT};enum PS{POSITION_SYMBOL};
 enum SD{SYMBOL_BID,SYMBOL_ASK,SYMBOL_VOLUME_STEP,SYMBOL_VOLUME_MIN,SYMBOL_VOLUME_MAX,SYMBOL_TRADE_TICK_SIZE};
-enum ENUM_ORDER_TYPE{ORDER_TYPE_BUY,ORDER_TYPE_SELL};enum{PERIOD_M5,PERIOD_D1,PERIOD_H4};enum{TIME_DATE=1,TIME_MINUTES=2};
+enum ENUM_ORDER_TYPE{ORDER_TYPE_BUY,ORDER_TYPE_SELL};enum{PERIOD_M5,PERIOD_D1,PERIOD_H4,PERIOD_H1};enum{TIME_DATE=1,TIME_MINUTES=2};
 enum{TRADE_RETCODE_DONE=10009,TRADE_RETCODE_DONE_PARTIAL,TRADE_RETCODE_PLACED=10008};enum{INIT_SUCCEEDED,INIT_PARAMETERS_INCORRECT};
 string _Symbol="BTCUSD";double CS=1;double COMM=0;const double _Point=0.01;const int _Digits=2;
 struct Bar{long t;double o,h,l,c;};struct Book{vector<Bar> B;vector<double> DH,DL;vector<int> di;}K[2];int kb=0;
@@ -53,7 +53,7 @@ double HistoryDealGetDouble(ulong t,DP p){return p==DEAL_PROFIT?D[t-1].p:0;}exte
 int PositionsTotal(){return P.on;}int OrdersTotal(){return 0;}ulong PositionGetTicket(int){return 1;}bool PositionSelectByTicket(ulong){return P.on;}long PositionGetInteger(int p){return p==POSITION_MAGIC?InpMagic:p==POSITION_TYPE?!P.buy:P.t;}double PositionGetDouble(PD p){return p==POSITION_SL?P.sl:p==POSITION_TP?P.tp:p==POSITION_VOLUME?P.lots:p==POSITION_PRICE_OPEN?P.e:pnl();}string PositionGetString(PS){return _Symbol;}
 bool OrderCalcProfit(ENUM_ORDER_TYPE t,string,double l,double a,double b,double&o){o=(t==ORDER_TYPE_BUY?b-a:a-b)*l*CS;return true;}bool OrderCalcMargin(ENUM_ORDER_TYPE,string,double l,double e,double&m){m=l*e*CS/(kb?30:50);return true;}
 // Hoehere Zeitebenen aus M5, nach Serverzeit. Die laufende Kerze zaehlt als Index 0.
-vector<Bar> TFB[2];vector<int> TFI[2];void buildTF(){long sec[2]={86400,14400};for(int q=0;q<2;q++){TFB[q].clear();TFI[q].clear();for(auto&b:B){long g=b.t/sec[q]*sec[q];if(TFB[q].empty()||TFB[q].back().t!=g)TFB[q].push_back({g,b.o,b.h,b.l,b.c});else{auto&x=TFB[q].back();x.h=max(x.h,b.h);x.l=min(x.l,b.l);x.c=b.c;}TFI[q].push_back(TFB[q].size()-1);}}}
+vector<Bar> TFB[3];vector<int> TFI[3];void buildTF(){long sec[3]={86400,14400,3600};for(int q=0;q<3;q++){TFB[q].clear();TFI[q].clear();for(auto&b:B){long g=b.t/sec[q]*sec[q];if(TFB[q].empty()||TFB[q].back().t!=g)TFB[q].push_back({g,b.o,b.h,b.l,b.c});else{auto&x=TFB[q].back();x.h=max(x.h,b.h);x.l=min(x.l,b.l);x.c=b.c;}TFI[q].push_back(TFB[q].size()-1);}}}
 int CopyRates(string,int tf,int s,int n,Arr<MqlRates>&r){r.v.clear();bool m=tf==PERIOD_M5;auto&V=m?B:TFB[tf-1];long at=m?(long)cur:TFI[tf-1][cur];if(!m&&s<1)abort();for(int i=0;i<n&&at-s-i>=0;i++){auto&b=V[at-s-i];r.v.push_back({b.t,b.o,b.h,b.l,b.c});}return r.v.size();}
 double iHigh(string,int,int s){int d=dayIdx[cur]-s;return d<0?0:DH[d];}double iLow(string,int,int s){int d=dayIdx[cur]-s;return d<0?0:DL[d];}long iTime(string,int tf,int){return tf==PERIOD_M5?B[cur].t:TFB[tf-1][TFI[tf-1][cur]].t;}void EventSetTimer(int){}void EventKillTimer(){}
 struct CTrade{bool PositionModify(ulong,double sl,double){P.sl=sl;return true;}void SetExpertMagicNumber(long){}void SetTypeFillingBySymbol(string){}void SetDeviationInPoints(int){}bool PositionClose(ulong){closeAt(P.buy?bid():ask());return true;}string ResultRetcodeDescription(){return "";}uint ResultRetcode(){return TRADE_RETCODE_DONE;}
@@ -72,11 +72,13 @@ int main(int c,char**v){kb=0;_Symbol="US100";CS=1;double pts=atof(v[2]);{ifstrea
    if(ut!=day){if(firm&&InpPhase==PHASE_FUNDED&&day>=0){double g=0,bd=0;for(auto&x:dg){g+=x.second;bd=max(bd,x.second);}
       int qd=0;for(auto&x:dg)qd+=x.second>=.005*init;if(g>=(HZ?.03:.01)*init&&bd<=BD*g&&(!HZ||(qd>=3&&ut-lastPay>=14))){double z=bal-max(init,min(pk-.06*init,init)+.03*init);if(z>=.01*init){lastPay=ut;R.pay++;R.paid+=z*.8;bal-=z;lastBal=bal;dg.clear();}}}
      day=ut;anc=max(bal,eq());}
+   // Swap beim Tageswechsel um 17:00 New York (Server 00:00): Gold long 6 %, short 1 % pro Jahr
+   if(gold&&P.on&&cur>s&&b.t/86400!=B[cur-1].t/86400)bal-=P.lots*CS*px*(P.buy?.06:.01)*(b.t/86400-B[cur-1].t/86400)/365.;
    if(P.on&&(P.buy?bid()<=P.sl:ask()>=P.sl))closeAt(P.buy?bid():ask());
    OnTick();
    for(int w=0;w<2&&P.on;w++){nowT=b.t+100+w*90;px=(P.buy==(w==0))?b.l:b.h;if(w==0&&(P.buy?bid()<=P.sl:ask()>=P.sl)){closeAt(P.sl);break;}
-     double q=eq();R.worst=max(R.worst,(anc-q)/init);if(firm&&(q<=max(anc*.97,anc-.03*init)||q<=min(pk-.06*init,init))){R.st=InpPhase==PHASE_FUNDED?2:1;return R;}
-     if(w==1)pk=max(pk,q);OnTick();}
+     double q=eq();R.worst=max(R.worst,(anc-q)/init);if(firm&&(q<=max(anc*.97,anc-.03*init)||q<=min(pk-.06*init,init))){R.st=InpPhase==PHASE_FUNDED?3:1;return R;}
+     if(w==1)pk=max(pk,q);OnTick();if(w==1&&P.on&&P.tp>0&&(P.buy?bid()>=P.tp:ask()<=P.tp))closeAt(P.tp);}
    if(P.on){nowT=b.t+290;px=b.c;OnTick();if(P.on&&(P.buy?bid()<=P.sl:ask()>=P.sl))closeAt(P.buy?bid():ask());}pk=max(pk,eq());dg[ut]+=bal-lastBal;lastBal=bal;
    if(firm&&InpPhase==PHASE_CHALLENGE&&!P.on&&bal>=init*(HZ?1.09:1.05)){R.days=(b.t-t0)/86400;InpPhase=PHASE_FUNDED;InpRoomLeft=0;bal=pk=anc=lastBal=init;dg.clear();D.clear();GV.clear();g_peak=0;g_dayKey=0;g_dayAnchor=0;OnInit();g_lastBar=b.t;}
   }if(InpPhase==PHASE_FUNDED)R.st=2;return R;};
@@ -85,6 +87,6 @@ int main(int c,char**v){kb=0;_Symbol="US100";CS=1;double pts=atof(v[2]);{ifstrea
  if(getenv("ANTEIL"))InpRoomShare=atof(getenv("ANTEIL"));if(getenv("PUFFER"))InpTotalBufferPct=atof(getenv("PUFFER"));if(getenv("DECKEL"))InpDayProfitCapPct=atof(getenv("DECKEL"));if(getenv("STOP"))InpTrendStop=atof(getenv("STOP"));if(getenv("RF"))InpRiskFundedPct=atof(getenv("RF"));double init0=getenv("KONTO")?atof(getenv("KONTO")):5000;int yrs=getenv("JAHRE")?atoi(getenv("JAHRE")):1;
  if(mode=="rescue"){room=atof(v[4]);InpRiskPct=.95;}
  for(auto&q:pr){if(B[7001].t>year(q.b)-370*86400)continue;size_t s=max(idx(year(q.a)),(size_t)7001);long e=min(year(q.b),B.back().t);int N=0,pa=0,br=0,py=0,p3=0;double sum=0,w=0;vector<int> dd;
-  for(long t=B[s].t;t+yrs*365*86400<e;t+=14*86400){Out o=play(idx(t),idx(t+yrs*365*86400),init0,true);p3+=o.pay>2;N++;pa+=o.days>=0;br+=o.st==1;py+=o.pay>0;sum+=o.paid;w=max(w,o.worst);if(o.days>=0)dd.push_back(o.days);}sort(dd.begin(),dd.end());
+  for(long t=B[s].t;t+yrs*365*86400<e;t+=14*86400){Out o=play(idx(t),idx(t+yrs*365*86400),init0,true);p3+=o.pay>2;N++;pa+=o.days>=0;br+=o.st==1||o.st==3;py+=o.pay>0;sum+=o.paid;w=max(w,o.worst);if(o.days>=0)dd.push_back(o.days);}sort(dd.begin(),dd.end());
   printf("%s Starts %d bestanden %.0f%% gerissen %.0f%% mind. 1 Payout %.0f%% mind. 3 %.0f%% Mittel %.0f$ Tage bis bestanden %d schlechtester Tag %.2f%%\n",q.n,N,100.*pa/N,100.*br/N,100.*py/N,100.*p3/N,sum/N,dd.size()?dd[dd.size()/2]:0,w*100);if(getenv("WARUM"))for(auto&x:why)if(x.second>20)cout<<"    "<<x.second<<" "<<x.first<<"\n";why.clear();}
 }

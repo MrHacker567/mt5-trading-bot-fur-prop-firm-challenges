@@ -50,7 +50,7 @@ Bei mehreren Phasen für jede Phase das passende Ziel setzen.
 - Jeder Trade hat einen Stop Loss. Einen Take Profit gibt es nicht, weil die Strategie von wenigen großen Tagen lebt.
 
 **Risiko**
-- Challenge 0,95 % pro Trade, Funded 0,75 %. Näher am Gesamtlimit werden die Positionen automatisch kleiner.
+- Challenge 0,95 % pro Trade, Funded 0,75 % (Gold 0,95 %). Näher am Gesamtlimit werden die Positionen automatisch kleiner.
 - Schluss bei 2,5 % Tagesverlust, vor dem Gesamtlimit und beim Gewinnziel.
 - Funded: Bei 0,5 % Tagesgewinn schließt er und macht Feierabend. Das hilft bei der Best-Day-Regel (bester Tag höchstens 20 %).
 - Kein Grid, Martingale, Hedging oder Nachkaufen.
@@ -60,7 +60,7 @@ Bei mehreren Phasen für jede Phase das passende Ziel setzen.
 - Der Stop sitzt bei 60 % des Abstands zum Korrekturtief und zieht nach (Abstand 2R), kein Take Profit. Trades laufen über Tage, auch über das Wochenende. Etwa 30 Trades im Jahr, also oft tagelang keiner.
 - Ist schon 0,01 Lot zu riskant, handelt er nicht. Eine Position mit 0,01 Lot riskierte 2026 im Test meist etwa 36 $.
 - **In der App das höchste Risiko auf 1 % stellen.** Mit 0,5 % (25 $ auf 5K) ist 0,01 Lot meist schon zu groß und der Bot handelt fast nie.
-- Funded: Schluss bei 0,3 % Tagesgewinn, wegen der Best-Day-Regel.
+- **Nach dem Bestehen `InpPhase` auf Funded stellen.** Dann nutzt er elf Setups (ICC auf H4 in sechs Varianten, dazu Ausbrüche über 20/55/100 Kerzen, EMA 10/30 und Vortageshoch/-tief auf H1) mit festem Ziel von 3R. So kommen mehr kleine Gewinne zusammen, die zur Best-Day-Regel passen.
 
 **Immer nur eine Position pro Konto.** Laufen US100 und Gold auf demselben Konto, wartet der eine auf den anderen. Getestet ist jeweils nur eine Strategie pro Konto.
 
@@ -79,15 +79,16 @@ Der Bot-Code auf US100-Daten, Thunderbolt-Regeln, 5K-Konto, je 1 Jahr:
 
 Gold (XAUUSD), gleiche Rechnung:
 
-| Starts | Bestanden | Mind. 1 Payout |
-|---|---|---|
-| 2011-15 | 54 % | 9 % |
-| 2016-19 | 71 % | 13 % |
-| 2020-23 | 48 % | 19 % |
-| 2024-26 | 78 % | 4 % |
+| Starts | Bestanden | Mind. 1 Payout | Mind. 3 | Payouts im Schnitt |
+|---|---|---|---|---|
+| 2011-15 | 52 % | 25 % | 8 % | 88 $ |
+| 2016-19 | 70 % | 10 % | 0 % | 25 $ |
+| 2020-23 | 47 % | 8 % | 0 % | 9 $ |
+| 2024-26 | 74 % | 44 % | 18 % | 121 $ |
 
-Kein Limit gerissen. Wer nicht besteht, hat am Ende oft so wenig Abstand übrig, dass 0,01 Lot zu groß ist. Bei doppeltem Spread bestehen je nach Zeitraum nur 26 bis 66 %.
-Rettung mit 60 $ Rest: Gold 8 %, US100 16 % bestanden (Starts 2024-26).
+Kein Limit gerissen, auch nicht nach dem Bestehen. Swap ist eingerechnet (geschätzt 6 % pro Jahr long, 1 % short). Die Payouts kommen vor allem, wenn Gold klare Trends hat. In ruhigen Jahren wie 2016 bis 2023 waren sie selten.
+Wer nicht besteht, hat am Ende oft so wenig Abstand übrig, dass 0,01 Lot zu groß ist. Bei doppeltem Spread bestehen je nach Zeitraum nur 20 bis 68 %.
+Rettung mit 60 $ Rest: Gold 6 %, US100 16 % bestanden (Starts 2024-26).
 
 Bis zur bestandenen Challenge dauert es auf US100 meist 3 bis 6 Monate. 2025 lag die Strategie bei null. Das ist keine Garantie, und der Vorteil kann verschwinden.
 

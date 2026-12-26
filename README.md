@@ -27,7 +27,8 @@ Daten: `git clone https://github.com/Darthh/Nasdaq-QQQ-Options-Data`, dann `pyth
 ## Gold ICC-Trend (H4)
 `tests/gold_trend.py` (Regelfamilie, andere Märkte), `tests/gold_account.py` (Kontomodell mit Mindestlot), `tests/us100.cpp` mit `data/xau` (echter Bot-Code). Daten: [Exness-M1 2011-26](https://github.com/Best6626840/xauusd-m1-data), umgerechnet mit `tests/xau_data.py`.
 
-- Bot-Code mit Stop 60 %: +0,23R je Trade bei 500 Trades, 13 von 16 Jahren im Plus (Minus 2013, 2015, 2021). Starts 2011-15 / 2016-19 / 2020-23 bestanden: 54 / 71 / 48 %.
+- Bot-Code mit Stop 60 %: +0,23R je Trade bei 500 Trades, 13 von 16 Jahren im Plus (Minus 2013, 2015, 2021). Starts 2011-15 / 2016-19 / 2020-23 bestanden: 52 / 70 / 47 %, mind. 1 Payout: 25 / 10 / 8 % (mit Swap).
+- Funded-Phase: elf Setups, eine Position, 3R-Ziel und 0,5 % Tagesdeckel (`tests/gold_payout.py`). Gewählt nach der Payout-Summe 2011-19. Payouts gibt es vor allem in Trendphasen.
 - Stop, Risikoanteil und Deckel wurden mit 2011-19 gewählt (`tests/gold_tight.py`). Kleinere Zeitrahmen als H4 verlieren.
 - Ohne Best-Day-Regel kämen deutlich mehr Payouts. Das Horizon-Programm ohne diese Regel ist trotzdem schlechter, weil 9 % Ziel und 3 % je Payout verlangt werden (`HORIZON=1`).
 - Alle 9 Varianten der Familie sind über 2011-26 bei null oder im Plus. Einstieg 30 Minuten später ändert wenig.
@@ -35,7 +36,7 @@ Daten: `git clone https://github.com/Darthh/Nasdaq-QQQ-Options-Data`, dann `pyth
 
 | Starts 2024-26, 1 Jahr | bestanden | gerissen | mind. 1 Payout |
 |---|---|---|---|
-| Gold 5K (Mindestlot 0,01, Stop 60 %) | 78 % | 0 % | 4 % |
+| Gold 5K, Funded mit elf Setups und 3R-Ziel (ab 2.30) | 74 % | 0 % | 44 % |
 | US100 5K | 56 % | 0 % | 48 % |
 | US100 5K, 2 Jahre Zeit (nur 24 überlappende Starts) | 100 % | 0 % | 96 % |
 
