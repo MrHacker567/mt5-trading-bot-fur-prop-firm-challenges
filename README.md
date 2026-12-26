@@ -99,6 +99,6 @@ Golddaten: `python3 tests/gold_ticks.py ZIEL ORDNER` (braucht polars), Quellen s
 ## Negatives RR
 `tests/rr.py` und `tests/gold_real.py data negativ`: Mit echtem Vorteil helfen kleine Ziele beim Bestehen und bei der Best-Day-Regel deutlich. Ohne Vorteil machen die Kosten es schlechter als ein positives RR. Auf Gold waren 5 % von 2800 Varianten im Plus. Übrig blieb nur Gold-Momentum über 120 Tage: stark in der Rally 2023-26, Verlust 2015-18 (`tests/momentum_check.py`).
 
-In MetaTrader 5 selbst wurde der Bot noch nicht kompiliert oder getestet.
+In MetaTrader 5 kompiliert der Bot ohne Fehler (Version 2.40). Der Live-Test auf einem Demokonto läuft noch nicht lange genug für eine Aussage. `InpTestTrade` öffnet auf dem MetaQuotes-Demokonto einen einzelnen Testtrade.
 
 Zugangsdaten gehören nie in dieses Repository.

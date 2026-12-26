@@ -9,7 +9,7 @@
 //| dem du bereits eingeloggt bist.                                  |
 //+------------------------------------------------------------------+
 #property copyright "Privater Bot"
-#property version   "2.40"
+#property version   "2.41"
 
 #include <Trade/Trade.mqh>
 
@@ -38,6 +38,7 @@ enum ENUM_DAYS
 input group "1) Konto und Sicherheit"
 input long       InpAccountLogin    = 0;       // Erlaubte Kontonummer (Pflicht im Live-Betrieb)
 input bool       InpAllowTrading    = false;   // Orders wirklich senden? (false = nur Signale loggen)
+input bool       InpTestTrade       = false;   // Testtrade: sofort 1 kleiner Trade, schliesst nach 3 Min. (nur MetaQuotes-Demo)
 input ENUM_PHASE InpPhase           = PHASE_CHALLENGE; // Kontophase
 input double     InpInitialBalance  = 0;       // Startgroesse des Kontos, z.B. 5000 (Pflicht)
 input double     InpKnownPeak       = 0;       // Bisher hoechste Equity (0 = Konto ist neu)
@@ -437,6 +438,12 @@ void ManagePosition(ulong ticket)
    if(g_closeWanted)
      {
       CloseOwn(ticket, "in der App geschlossen");
+      return;
+     }
+   if(LoadState("test_" + _Symbol, 0) > 0)
+     {
+      if(ServerNow() - (datetime)PositionGetInteger(POSITION_TIME) >= 180)
+         CloseOwn(ticket, "Testtrade beendet, alles funktioniert");
       return;
      }
    if(InpPhase == PHASE_CHALLENGE && equity >= TargetEquity())
@@ -1320,7 +1327,48 @@ void Guard()
    if(FindOwnPosition(ticket))
       ManagePosition(ticket);
    else
+     {
       g_closeWanted = false;
+      if(LoadState("test_" + _Symbol, 0) > 0)
+         GlobalVariableSet(Key("test_" + _Symbol), 0);
+     }
+  }
+
+bool g_testDone = false;
+
+// Prueft Order, Stop Loss, Schliessen und Meldungen mit der kleinsten Groesse. Prop-Konten melden sich oft auch als
+// Demo, deshalb zaehlt der Servername.
+void TestTrade()
+  {
+   if(!InpTestTrade || g_testDone || MQLInfoInteger(MQL_TESTER))
+      return;
+   g_testDone = true;
+   if(StringFind(AccountInfoString(ACCOUNT_SERVER), "MetaQuotes") != 0)
+     {
+      Notify("Testtrade abgelehnt: nur auf dem MetaQuotes-Demokonto erlaubt");
+      return;
+     }
+   if(!InpAllowTrading || PositionsTotal() > 0)
+     {
+      Notify("Testtrade nicht moeglich: Orders sind aus oder es ist schon eine Position offen");
+      return;
+     }
+   double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+   if(ask <= 0)
+      return;
+   double sl = NormalizeDouble(ask * 0.98, _Digits);
+   double tp = NormalizeDouble(ask * 1.02, _Digits);
+   if(trade.Buy(SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN), _Symbol, 0, sl, tp, "PropGuard Test") && trade.ResultRetcode() == TRADE_RETCODE_DONE)
+     {
+      GlobalVariableSet(Key("test_" + _Symbol), 1);
+      g_status = "Testtrade offen, schliesst nach 3 Minuten";
+      Notify("Testtrade geoeffnet, schliesst nach 3 Minuten");
+     }
+   else
+     {
+      g_status = "Testtrade abgelehnt: " + trade.ResultRetcodeDescription();
+      Notify(g_status);
+     }
   }
 
 // Meldet jede geschlossene Position, auch bei Stop Loss oder Take Profit
@@ -1354,6 +1402,7 @@ void OnTimer()
 void OnTick()
   {
    Guard();
+   TestTrade();
    datetime bar = iTime(_Symbol, PERIOD_M5, 0);
    if(bar == 0 || bar == g_lastBar)
       return;
