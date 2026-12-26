@@ -66,11 +66,11 @@ int main(int c,char**v){kb=0;_Symbol="US100";CS=1;double pts=atof(v[2]);{ifstrea
  auto year=[&](int y){struct tm g{};g.tm_year=y-1900;g.tm_mday=1;return (long)timegm(&g);};
  string mode=v[3];if(c>4)InpRiskPct=atof(v[4]);if(c>5)InpRiskFundedPct=atof(v[5]);
  // nur Kerzen der US-Sitzung (Server 16:30-23:10) werden gespielt, die Historie bleibt vollstaendig
- double room=0;auto play=[&](size_t s,size_t e,double init,bool firm)->Out{InpInitialBalance=init;InpPhase=PHASE_CHALLENGE;InpRoomLeft=room;bal=room>0?init*.94+room:init;P.on=false;D.clear();GV.clear();g_noiseDay=0;g_closeWanted=false;g_peak=0;g_dayKey=0;g_dayAnchor=0;cur=s;nowT=B[s].t;px=B[s].o;SPR=pts/px;if(OnInit()!=0)exit(1);
-  double pk=init,anc=bal;long day=-1,t0=B[s].t;map<long,double> dg;double lastBal=bal;Out R{0,0,0,-1,0};
+ bool HZ=getenv("HORIZON");if(HZ)InpTargetPct=9;double BD=getenv("BESTERTAG")?atof(getenv("BESTERTAG")):HZ?9:.2;double room=0;auto play=[&](size_t s,size_t e,double init,bool firm)->Out{InpInitialBalance=init;InpPhase=PHASE_CHALLENGE;InpRoomLeft=room;bal=room>0?init*.94+room:init;P.on=false;D.clear();GV.clear();g_noiseDay=0;g_closeWanted=false;g_peak=0;g_dayKey=0;g_dayAnchor=0;cur=s;nowT=B[s].t;px=B[s].o;SPR=pts/px;if(OnInit()!=0)exit(1);
+  double pk=init,anc=bal;long day=-1,t0=B[s].t,lastPay=0;map<long,double> dg;double lastBal=bal;Out R{0,0,0,-1,0};
   for(cur=s;cur<e;cur++){auto&b=B[cur];long sm=b.t%86400/60;if(!gold&&(sm<985||sm>1395))continue;SPR=pts/b.o;nowT=b.t;px=b.o;long ut=(b.t-ServerOffsetSec())/86400;
    if(ut!=day){if(firm&&InpPhase==PHASE_FUNDED&&day>=0){double g=0,bd=0;for(auto&x:dg){g+=x.second;bd=max(bd,x.second);}
-      if(g>=.01*init&&bd<=.2*g){double z=bal-max(init,min(pk-.06*init,init)+.03*init);if(z>=.01*init){R.pay++;R.paid+=z*.8;bal-=z;lastBal=bal;dg.clear();}}}
+      int qd=0;for(auto&x:dg)qd+=x.second>=.005*init;if(g>=(HZ?.03:.01)*init&&bd<=BD*g&&(!HZ||(qd>=3&&ut-lastPay>=14))){double z=bal-max(init,min(pk-.06*init,init)+.03*init);if(z>=.01*init){lastPay=ut;R.pay++;R.paid+=z*.8;bal-=z;lastBal=bal;dg.clear();}}}
      day=ut;anc=max(bal,eq());}
    if(P.on&&(P.buy?bid()<=P.sl:ask()>=P.sl))closeAt(P.buy?bid():ask());
    OnTick();
@@ -78,13 +78,13 @@ int main(int c,char**v){kb=0;_Symbol="US100";CS=1;double pts=atof(v[2]);{ifstrea
      double q=eq();R.worst=max(R.worst,(anc-q)/init);if(firm&&(q<=max(anc*.97,anc-.03*init)||q<=min(pk-.06*init,init))){R.st=InpPhase==PHASE_FUNDED?2:1;return R;}
      if(w==1)pk=max(pk,q);OnTick();}
    if(P.on){nowT=b.t+290;px=b.c;OnTick();if(P.on&&(P.buy?bid()<=P.sl:ask()>=P.sl))closeAt(P.buy?bid():ask());}pk=max(pk,eq());dg[ut]+=bal-lastBal;lastBal=bal;
-   if(firm&&InpPhase==PHASE_CHALLENGE&&!P.on&&bal>=init*1.05){R.days=(b.t-t0)/86400;InpPhase=PHASE_FUNDED;InpRoomLeft=0;bal=pk=anc=lastBal=init;dg.clear();D.clear();GV.clear();g_peak=0;g_dayKey=0;g_dayAnchor=0;OnInit();g_lastBar=b.t;}
+   if(firm&&InpPhase==PHASE_CHALLENGE&&!P.on&&bal>=init*(HZ?1.09:1.05)){R.days=(b.t-t0)/86400;InpPhase=PHASE_FUNDED;InpRoomLeft=0;bal=pk=anc=lastBal=init;dg.clear();D.clear();GV.clear();g_peak=0;g_dayKey=0;g_dayAnchor=0;OnInit();g_lastBar=b.t;}
   }if(InpPhase==PHASE_FUNDED)R.st=2;return R;};
  if(mode=="edge"){InpFirmMaxPct=95;InpFirmDailyPct=50;InpDayStopPct=40;InpTrailing=false;InpTargetPct=1e6;for(int y=2011;y<2027;y+=1){if(B[7001].t>year(y+1))continue;Rs.clear();size_t s=max(idx(year(y)),(size_t)7001);play(s,idx(year(y+1)),1e8,false);double m=0;int w=0;for(double r:Rs){m+=r;w+=r>0;}printf("%d n=%zu Treffer %.0f%% %+.3fR\n",y,Rs.size(),100.*w/Rs.size(),m/Rs.size());}return 0;}
  struct{const char*n;int a,b;}pr[]={{"2011-15",2011,2016},{"2016-19",2016,2020},{"2020-23",2020,2024},{"2024-26",2024,2027}};
- double init0=getenv("KONTO")?atof(getenv("KONTO")):5000;int yrs=getenv("JAHRE")?atoi(getenv("JAHRE")):1;
+ if(getenv("ANTEIL"))InpRoomShare=atof(getenv("ANTEIL"));if(getenv("PUFFER"))InpTotalBufferPct=atof(getenv("PUFFER"));if(getenv("DECKEL"))InpDayProfitCapPct=atof(getenv("DECKEL"));if(getenv("STOP"))InpTrendStop=atof(getenv("STOP"));if(getenv("RF"))InpRiskFundedPct=atof(getenv("RF"));double init0=getenv("KONTO")?atof(getenv("KONTO")):5000;int yrs=getenv("JAHRE")?atoi(getenv("JAHRE")):1;
  if(mode=="rescue"){room=atof(v[4]);InpRiskPct=.95;}
  for(auto&q:pr){if(B[7001].t>year(q.b)-370*86400)continue;size_t s=max(idx(year(q.a)),(size_t)7001);long e=min(year(q.b),B.back().t);int N=0,pa=0,br=0,py=0,p3=0;double sum=0,w=0;vector<int> dd;
   for(long t=B[s].t;t+yrs*365*86400<e;t+=14*86400){Out o=play(idx(t),idx(t+yrs*365*86400),init0,true);p3+=o.pay>2;N++;pa+=o.days>=0;br+=o.st==1;py+=o.pay>0;sum+=o.paid;w=max(w,o.worst);if(o.days>=0)dd.push_back(o.days);}sort(dd.begin(),dd.end());
-  printf("%s Starts %d bestanden %.0f%% gerissen %.0f%% mind. 1 Payout %.0f%% mind. 3 %.0f%% Mittel %.0f$ Tage bis bestanden %d schlechtester Tag %.2f%%\n",q.n,N,100.*pa/N,100.*br/N,100.*py/N,100.*p3/N,sum/N,dd.size()?dd[dd.size()/2]:0,w*100);}
+  printf("%s Starts %d bestanden %.0f%% gerissen %.0f%% mind. 1 Payout %.0f%% mind. 3 %.0f%% Mittel %.0f$ Tage bis bestanden %d schlechtester Tag %.2f%%\n",q.n,N,100.*pa/N,100.*br/N,100.*py/N,100.*p3/N,sum/N,dd.size()?dd[dd.size()/2]:0,w*100);if(getenv("WARUM"))for(auto&x:why)if(x.second>20)cout<<"    "<<x.second<<" "<<x.first<<"\n";why.clear();}
 }

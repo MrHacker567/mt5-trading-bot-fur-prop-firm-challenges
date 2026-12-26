@@ -4,8 +4,8 @@
 1. MT5 öffnen und mit den Zugangsdaten der Prop-Firma einloggen. Das Passwort kommt nur dort hinein, nie in den Bot.
 2. F4 drücken (MetaEditor). `PropGuardBot.mq5` in den Ordner `MQL5/Experts` legen.
 3. Datei öffnen, F7 drücken. Unten muss "0 errors" stehen.
-4. In MT5 den **US100-Chart auf M5** öffnen (heißt je nach Broker US100, NAS100 oder USTEC) und den Bot daraufziehen. Für Gold stattdessen den **XAUUSD-Chart** nehmen. Auf BTCUSD zeigt er nur Signale.
-   Im Chart einmal ganz nach links scrollen, damit MT5 mindestens 6 Wochen M5-Kerzen lädt.
+4. In MT5 den **XAUUSD-Chart auf M5** öffnen und den Bot daraufziehen. Danach einmal H4 und D1 öffnen und ganz nach links scrollen, damit MT5 genug Historie lädt, und zurück auf M5.
+   Andere Möglichkeit: US100 (oder NAS100, USTEC) auf M5. Auf BTCUSD zeigt der Bot nur Signale.
 5. Einstellungen ausfüllen (siehe "Pflicht-Einstellungen") und den Knopf "Algo Trading" einschalten.
 
 Der PC oder VPS muss durchlaufen. Fürs Handy gibt es die App (siehe unten).
@@ -51,8 +51,10 @@ Bei mehreren Phasen für jede Phase das passende Ziel setzen.
 
 **Gold (XAUUSD), ICC-Trend auf H4**
 - Ausbruch über das letzte Swing-Hoch, Korrektur um mindestens die Hälfte, Einstieg bei Fortsetzung. Nur in Richtung des Tagestrends, Short umgekehrt.
-- Der Stop zieht nach (Abstand 2R), kein Take Profit. Trades laufen über Tage, auch über das Wochenende. Etwa 25 Trades im Jahr.
-- Ist schon 0,01 Lot zu riskant, handelt er nicht. Auf 5K-Konten passiert das bei hohem Goldkurs oft.
+- Der Stop sitzt bei 60 % des Abstands zum Korrekturtief und zieht nach (Abstand 2R), kein Take Profit. Trades laufen über Tage, auch über das Wochenende. Etwa 30 Trades im Jahr, also oft tagelang keiner.
+- Ist schon 0,01 Lot zu riskant, handelt er nicht. Eine Position mit 0,01 Lot riskierte 2026 im Test meist etwa 36 $.
+- **In der App das höchste Risiko auf 1 % stellen.** Mit 0,5 % (25 $ auf 5K) ist 0,01 Lot meist schon zu groß und der Bot handelt fast nie.
+- Funded: Schluss bei 0,3 % Tagesgewinn, wegen der Best-Day-Regel.
 
 **Immer nur eine Position pro Konto.** Laufen US100 und Gold auf demselben Konto, wartet der eine auf den anderen. Getestet ist jeweils nur eine Strategie pro Konto.
 
@@ -69,8 +71,17 @@ Der Bot-Code auf US100-Daten, Thunderbolt-Regeln, 5K-Konto, je 1 Jahr:
 | 2020-23 | 73 % | 51 % | 74 $ |
 | 2024-26 | 56 % | 48 % | 74 $ |
 
-Gold, 5K-Konto, Starts 2024-26: 22 % bestanden, 0 % Payout, weil die kleinste Position oft zu groß ist. Mit 25K-Konto 66 % bestanden, 6 % Payout.
-Rettung mit 60 $ Rest, Starts 2024-26: US100 16 % bestanden, Gold 8 %.
+Gold (XAUUSD), gleiche Rechnung:
+
+| Starts | Bestanden | Mind. 1 Payout |
+|---|---|---|
+| 2011-15 | 54 % | 9 % |
+| 2016-19 | 71 % | 13 % |
+| 2020-23 | 48 % | 19 % |
+| 2024-26 | 78 % | 4 % |
+
+Kein Limit gerissen. Wer nicht besteht, hat am Ende oft so wenig Abstand übrig, dass 0,01 Lot zu groß ist. Bei doppeltem Spread bestehen je nach Zeitraum nur 26 bis 66 %.
+Rettung mit 60 $ Rest: Gold 8 %, US100 16 % bestanden (Starts 2024-26).
 
 Bis zur bestandenen Challenge dauert es auf US100 meist 3 bis 6 Monate. 2025 lag die Strategie bei null. Das ist keine Garantie, und der Vorteil kann verschwinden.
 

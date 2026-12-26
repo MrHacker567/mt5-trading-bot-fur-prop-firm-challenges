@@ -9,7 +9,7 @@
 //| dem du bereits eingeloggt bist.                                  |
 //+------------------------------------------------------------------+
 #property copyright "Privater Bot"
-#property version   "2.10"
+#property version   "2.20"
 
 #include <Trade/Trade.mqh>
 
@@ -56,14 +56,16 @@ input double     InpRiskFundedPct   = 0.75;    // Funded: Risiko pro Trade %
 input int        InpMaxTradesDay    = 4;       // Max. Trades pro Tag
 input int        InpMaxLossesDay    = 3;       // Schluss nach x Verlusten am Tag
 input double     InpDayStopPct      = 2.5;     // Eigener Tagesstopp %
-input double     InpTotalBufferPct  = 1.0;     // Abstand zum Gesamtlimit %
-input double     InpDayProfitCapPct = 0.5;     // Funded: Tagesgewinn-Deckel %, danach Schluss (Best-Day-Regel)
+input double     InpTotalBufferPct  = 0;       // Abstand zum Gesamtlimit % (0 = automatisch: Gold 0,5, sonst 1)
+input double     InpRoomShare       = 0;       // Ein Trade riskiert hoechstens 1/x vom Restabstand (0 = automatisch: Gold 2, sonst 5)
+input double     InpDayProfitCapPct = 0;       // Funded: Tagesgewinn-Deckel %, danach Schluss (0 = automatisch: Gold 0,3, sonst 0,5)
 input double     InpCommissionLot   = 5.0;     // Kommission pro Lot (Gold/Forex, Kontowaehrung)
 input double     InpCommissionPct   = 0.04;    // Kommission in % des Werts (nur BTC)
 
 input group "4) Strategie"
 input ENUM_STRATEGY InpStrategy     = STRAT_AUTO; // Strategie
 input double     InpNoiseStop       = 0.75;    // US100: Stop als Teil einer normalen Tagesbewegung
+input double     InpTrendStop       = 0.6;     // Gold: Stop als Teil des Abstands zum Korrekturtief
 
 input group "4b) Nur Sweep-Signale (Zeiten in New York)"
 input ENUM_DAYS  InpDays            = DAYS_AUTO; // Handelstage
@@ -161,6 +163,11 @@ bool IsNoise()
    return (StringFind(_Symbol, "US100") >= 0 || StringFind(_Symbol, "NAS100") >= 0 || StringFind(_Symbol, "USTEC") >= 0
            || StringFind(_Symbol, "NDX") >= 0 || StringFind(_Symbol, "NQ") == 0);
   }
+
+// Automatische Werte aus dem Test. Gold braucht mehr Spielraum, weil 0,01 Lot dort schon viel riskiert.
+double BufferPct() { return InpTotalBufferPct > 0 ? InpTotalBufferPct : (IsTrend() ? 0.5 : 1.0); }
+double RoomShare() { return InpRoomShare > 0 ? InpRoomShare : (IsTrend() ? 2.0 : 5.0); }
+double DayCapPct() { return InpDayProfitCapPct > 0 ? InpDayProfitCapPct : (IsTrend() ? 0.3 : 0.5); }
 
 // Echte Orders gibt es nur fuer die Strategie, die den Test bestanden hat
 bool MaySend() { return (MQLInfoInteger(MQL_TESTER) || (InpAllowTrading && (IsNoise() || IsTrend()))); }
@@ -318,7 +325,7 @@ double MyDayFloor()
 
 double MyTotalFloor()
   {
-   double buffer = InpInitialBalance * InpTotalBufferPct / 100.0;
+   double buffer = InpInitialBalance * BufferPct() / 100.0;
    if(InpRoomLeft > 0) // Rettung: kleiner Puffer, sonst bliebe nichts zum Handeln
       buffer = MathMin(buffer, InpRoomLeft * 0.1);
    return FirmTotalFloor() + buffer;
@@ -336,7 +343,7 @@ bool DayCapReached()
       return false;
    if((long)LoadState("capday", 0) == g_dayKey)
       return true;
-   if(AccountInfoDouble(ACCOUNT_EQUITY) - g_dayAnchor < InpInitialBalance * InpDayProfitCapPct / 100.0)
+   if(AccountInfoDouble(ACCOUNT_EQUITY) - g_dayAnchor < InpInitialBalance * DayCapPct() / 100.0)
       return false;
    GlobalVariableSet(Key("capday"), (double)g_dayKey);
    return true;
@@ -446,12 +453,12 @@ string BlockReason()
 //+------------------------------------------------------------------+
 //| Positionsgroesse                                                 |
 //+------------------------------------------------------------------+
-// Je naeher am Limit, desto kleiner: max. 1/5 des Restabstands, im Rettungsmodus 1/3
+// Je naeher am Limit, desto kleiner: max. 1/RoomShare() des Restabstands, im Rettungsmodus 1/3
 double RiskMoney()
   {
    double equity  = AccountInfoDouble(ACCOUNT_EQUITY);
    double risk    = InpInitialBalance * RiskPct() / 100.0;
-   double total   = (equity - MyTotalFloor()) / (InpRoomLeft > 0 ? 3.0 : 5.0);
+   double total   = (equity - MyTotalFloor()) / (InpRoomLeft > 0 ? 3.0 : RoomShare());
    double dayRoom = (equity - MyDayFloor()) * 0.8;
    return MathMax(0.0, MathMin(risk, MathMin(total, dayRoom)));
   }
@@ -965,7 +972,7 @@ void CheckTrend()
      }
    double entry = SymbolInfoDouble(_Symbol, sig > 0 ? SYMBOL_ASK : SYMBOL_BID);
    double tick  = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
-   double dist  = sig > 0 ? entry - sl : sl - entry;
+   double dist  = InpTrendStop * (sig > 0 ? entry - sl : sl - entry);
    double cost  = SymbolInfoDouble(_Symbol, SYMBOL_ASK) - SymbolInfoDouble(_Symbol, SYMBOL_BID);
    if(entry <= 0 || tick <= 0 || dist <= 0 || cost > dist * 0.1)
      {
@@ -1108,11 +1115,13 @@ int OnInit()
       return Fail("InpRoomLeft kann nicht groesser als der erlaubte Gesamtverlust sein.");
    if(InpRiskPct <= 0 || InpRiskPct > 1.0 || InpRiskFundedPct <= 0 || InpRiskFundedPct > 1.0)
       return Fail("Das Risiko pro Trade muss zwischen 0 und 1 % liegen.");
-   if(InpNoiseStop <= 0 || InpDayProfitCapPct <= 0)
-      return Fail("InpNoiseStop und InpDayProfitCapPct muessen groesser als 0 sein.");
+   if(RoomShare() < 2.0)
+      return Fail("InpRoomShare muss 0 oder mindestens 2 sein.");
+   if(InpNoiseStop <= 0 || InpTrendStop <= 0 || InpTrendStop > 1.0 || InpDayProfitCapPct < 0)
+      return Fail("InpNoiseStop, InpTrendStop oder InpDayProfitCapPct ist ungueltig.");
    if(InpDayStopPct <= 0 || InpDayStopPct >= InpFirmDailyPct)
       return Fail("InpDayStopPct muss kleiner als das Tageslimit der Firma sein.");
-   if(InpTotalBufferPct <= 0 || InpTotalBufferPct >= InpFirmMaxPct)
+   if(InpTotalBufferPct < 0 || BufferPct() >= InpFirmMaxPct)
       return Fail("InpTotalBufferPct ist ungueltig.");
    if(InpRR <= 0 || InpSweepBars < 2 || InpSweepBars > 40 || InpMinStopAtr <= 0 || InpMaxStopAtr < InpMinStopAtr
       || InpMaxTradesDay < 1 || InpMaxLossesDay < 1 || InpFlatHour < 11 || InpFlatHour > 23)
