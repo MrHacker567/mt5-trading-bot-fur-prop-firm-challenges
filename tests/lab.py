@@ -138,6 +138,9 @@ def trade(sig, end, atr, t, o, h, l, c, ny, kstop, rr, trail, hold, cost, sl_y, 
 
 def tstat(r): return r.mean() / r.std() * np.sqrt(len(r)) if len(r) > 20 and r.std() > 0 else 0.0
 
+EXITS = lambda H: {"1.5R": (1.5, 1.5, False, H, False), "3R": (1.5, 3.0, False, H, False),
+                   "Trailing": (3.0, 0.0, True, 0, False), "Tagesende": (2.0, 0.0, False, 0, True)}
+
 def run(folder):
     rows, trades = [], []
     for mk, (f, cost, sl, ss) in MARKETS.items():
@@ -152,8 +155,7 @@ def run(folder):
                 if tf == "D1" and sn in ("PDH/PDL-Sweep", "PDH/PDL-Ausbruch"): continue
                 g = np.where(sm & ((trend == s) | (not tr)), s, 0).astype(np.int8)
                 H = {"M15": 288, "H1": 576, "H4": 288 * 7, "D1": 288 * 20}[tf]
-                for ex, (ks, rr, tl, hd, fl) in {"1.5R": (1.5, 1.5, False, H, False), "3R": (1.5, 3.0, False, H, False),
-                                                "Trailing": (3.0, 0.0, True, 0, False), "Tagesende": (2.0, 0.0, False, 0, True)}.items():
+                for ex, (ks, rr, tl, hd, fl) in EXITS(H).items():
                     if ex == "Tagesende" and tf in ("H4", "D1"): continue
                     x = trade(g, b["end"], atr, t, o, h, l, c, ny, ks, rr, tl, hd, cost, sl, ss, fl)
                     rows.append((mk, tf, sn, se, "Trendfilter" if tr else "-", ex)); trades.append(x)

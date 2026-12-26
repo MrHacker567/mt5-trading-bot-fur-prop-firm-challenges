@@ -1,4 +1,4 @@
-"""Alle Konzepte auf echtem XAUUSD (Dukascopy-Ticks, echter Spread). python3 gold_real.py data
+"""Alle Konzepte auf echtem XAUUSD (Dukascopy-Ticks, echter Spread). python3 gold_real.py data [negativ]
 Auswahl 2023 bis Mitte 2024, Pruefung bis Mitte 2025, danach Holdout und der nie benutzte Zeitraum 2015-18."""
 import sys, pickle, numpy as np, lab, smc
 from lab import ts, tstat, DAY
@@ -8,6 +8,8 @@ def grid(folder, cost):
     r1, t1 = lab.run(sys.argv[1]); r2, t2 = smc.run(sys.argv[1], ("GOLD",)); return [" ".join(r[1:]) for r in r1 + r2], t1 + t2
 part = lambda x, a, b: x[(x[:, 0] >= a) & (x[:, 0] < b), 2]
 if __name__ == "__main__":
+    if "negativ" in sys.argv:  # Ziel kleiner als Stop
+        smc.EXITS = {f"{q}R": (q, False) for q in (.25, .5, .75)}; lab.EXITS = lambda H: {f"{q}R": (1.5, q, False, H, False) for q in (.25, .5, .75)} | {f"{q}R weit": (3., q, False, H, False) for q in (.25, .5)}
     rows, tr = grid("gold", .00018); r2, old = grid("gold_alt", .00025); assert rows == r2
     X = [part(x, A, B) for x in tr]; V = [part(x, B, C) for x in tr]; H = [part(x, C, D) for x in tr]; O = [x[:, 2] for x in old]
     ok = [i for i in range(len(rows)) if len(X[i]) >= 40]; T = {i: tstat(X[i]) for i in ok}; top = max(T.values())
@@ -27,4 +29,6 @@ if __name__ == "__main__":
     print(f"\nRunde 1: {len(sel)} (Zufall etwa {len(ok) * .05:.0f}) -> Runde 2: {len(good)} (Zufall etwa {len(sel) * .16:.0f}) -> Holdout: {len(hold)} -> auch 2015-18: {len(fin)}")
     for i in sorted(good, key=lambda i: -(min(tstat(H[i]), tstat(O[i])) if len(O[i]) else -9))[:22]:
         print(f"  {rows[i]:62s} " + " | ".join(f"{Z[i].mean() if len(Z[i]) else 0:+.2f}R t{tstat(Z[i]):+.1f} n{len(Z[i])}" for Z in (X, V, H, O)))
+    for q in sorted({r.split()[-1] for r in rows}):
+        ix = [i for i in ok if rows[i].split()[-1] == q]; print(f"  Ausstieg {q:10s} Trefferquote {np.mean([(X[i] > 0).mean() for i in ix]):.0%}  Auswahl {m(X, ix)}  Pruefung {m(V, ix)}  Holdout {m(H, ix)}  2015-18 {m(O, ix)}")
     pickle.dump((rows, tr, old, good, hold, fin), open("build/gold_real.pkl", "wb"))
