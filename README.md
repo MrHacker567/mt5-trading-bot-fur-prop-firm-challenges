@@ -41,6 +41,13 @@ Daten: `git clone https://github.com/Darthh/Nasdaq-QQQ-Options-Data`, dann `pyth
 
 Noise Area, Tageszeiten, Wochentage und Tagesmomentum bringen auf Gold keinen stabilen Vorteil (`tests/gold_ideas.py`).
 
+## Scalping auf M1 mit Gold
+`tests/scalp.py` prüft 707 M1-Varianten (ICT, SMC, ICC, Rejection Block, ORB, EMA, RSI, Bollinger, Tagesschnitt), `tests/scalp_htf.py` M1-Einstiege in Richtung eines H4-Setups. Kosten 0,35 $ je Unze.
+
+- Ohne Kosten liegen alle Methoden bei etwa null. Mit Kosten ist 2016-20 und 2021-23 keine einzige Variante im Plus, 2024-26 sind es 8 %.
+- Der H4-Filter ändert daran nichts.
+- Nur beobachten: Ausbruch über Vortageshoch/-tief, 08:20-11:00 New York, in Tagestrendrichtung, mit Trailing Stop. Im Plus 2021, 2022, 2024-26, davor durchgehend im Minus.
+
 ## Sweep-Strategie auf Gold und BTC (nur Signale)
 Simulation 2021 bis 2026, 5K-Konto, 0,5 % Risiko pro Trade, Limits 3 % / 6 % trailing, Ziel 5 %. Gold über den Ersatzkurs PAXG, Spreads geschätzt.
 
