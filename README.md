@@ -44,7 +44,7 @@ Noise Area, Tageszeiten, Wochentage und Tagesmomentum bringen auf Gold keinen st
 ## Scalping auf M1 mit Gold
 `tests/scalp.py` prüft 707 M1-Varianten (ICT, SMC, ICC, Rejection Block, ORB, EMA, RSI, Bollinger, Tagesschnitt), `tests/scalp_htf.py` M1-Einstiege in Richtung eines H4-Setups. Kosten 0,35 $ je Unze.
 
-- Ohne Kosten liegen alle Methoden bei etwa null. Mit Kosten ist 2016-20 und 2021-23 keine einzige Variante im Plus, 2024-26 sind es 8 %.
+- Ohne Kosten liegen alle Methoden bei etwa null. Mit Kosten im Plus: 2016-20 keine Variante, 2021-23 eine, 2024-26 57 von 707.
 - Der H4-Filter ändert daran nichts.
 - Nur beobachten: Ausbruch über Vortageshoch/-tief, 08:20-11:00 New York, in Tagestrendrichtung, mit Trailing Stop. Im Plus 2021, 2022, 2024-26, davor durchgehend im Minus.
 
