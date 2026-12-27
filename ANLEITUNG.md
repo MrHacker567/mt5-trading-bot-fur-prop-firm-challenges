@@ -66,6 +66,8 @@ Bei mehreren Phasen für jede Phase das passende Ziel setzen.
 - **In der App das höchste Risiko auf 1 % stellen.** Mit 0,5 % (25 $ auf 5K) ist 0,01 Lot meist schon zu groß und der Bot handelt fast nie.
 - **Nach dem Bestehen `InpPhase` auf Funded stellen.** Dann nutzt er elf Setups (ICC auf H4 in sechs Varianten, dazu Ausbrüche über 20/55/100 Kerzen, EMA 10/30 und Vortageshoch/-tief auf H1) mit festem Ziel von 3R. So kommen mehr kleine Gewinne zusammen, die zur Best-Day-Regel passen.
 
+**Gold, Fabrik-Modus** (`InpStrategy` auf „Fabrik“): Drei Ausbruch-Strategien auf H1, M30 und M15, die alle Prüfungen der Strategie-Fabrik bestanden haben. Etwa 80 Trades im Jahr statt 30. Gut, um den Bot auf Demo schneller handeln zu sehen. Für die Challenge war der normale Modus im Test besser.
+
 **Immer nur eine Position pro Konto.** Laufen US100 und Gold auf demselben Konto, wartet der eine auf den anderen. Getestet ist jeweils nur eine Strategie pro Konto.
 
 **Rettungsmodus** (`InpRoomLeft`): Pro Trade höchstens ein Drittel vom Rest, danach immer weniger. Den Wert einmal aus dem Dashboard eintragen und stehen lassen.

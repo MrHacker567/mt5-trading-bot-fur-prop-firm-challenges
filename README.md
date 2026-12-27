@@ -42,6 +42,22 @@ Daten: `git clone https://github.com/Darthh/Nasdaq-QQQ-Options-Data`, dann `pyth
 
 Noise Area, Tageszeiten, Wochentage und Tagesmomentum bringen auf Gold keinen stabilen Vorteil (`tests/gold_ideas.py`).
 
+## Strategie-Fabrik für Gold
+`tests/factory.py` baut 25.080 Rezepte (Signal, Zeitrahmen, Sitzung, Trendfilter, Stop, Ausstieg), stellt nur mit 2016-21 ein und verwirft jedes, das an einer Prüfung scheitert:
+
+| Stufe | übrig |
+|---|---|
+| gut in 2016-21 | 109 |
+| 1. ungesehene Jahre (2011-15 und 2022-26) | 44 |
+| 2. Kosten mal 1,5 | 44 |
+| 3. besser als 95 % zufälliger Einstiege | 30 |
+| 4. Nachbar-Einstellungen funktionieren auch | 30 |
+
+- **Glückskontrolle** (`tests/factory_portfolio.py data glueck`): In 24 Durchläufen mit wertlosen Signalen bestanden im Mittel 8, höchstens 18 Rezepte die Prüfungen 1 und 2. Echt waren es 44.
+- Die 30 sind eng verwandt (8 Familien): Trendfolge auf Gold, meist Ausbrüche, meist mit nachgezogenem Stop. Auch das ICC-Setup des Bots (H4, 50 %) ist dabei, mit etwas weiterem Stop.
+- Fabrik-Modus im Bot (`InpStrategy` = Fabrik): Ausbrüche auf H1, M30 und M15. Bot-Code: etwa 80 Trades im Jahr, 12 von 16 Jahren im Plus. Starts 2024-26: 46 % bestanden, 36 % mit Payout, also schwächer als der Standard-Modus (74 % und 44 %).
+- Alle Jahre sind jetzt zur Auswahl benutzt. Ein echter Beweis kann nur noch vom Demokonto kommen.
+
 ## Prüfbericht "Quality First" (M15 Richtung, M5 Bestätigung, M1 Einstieg, Score 0-100)
 `tests/quality.py`. Indikatoren nur aus abgeschlossenen Kerzen. Kosten: Gold mit echtem Spread je Minute plus 0,10 $, BTC 0,07 %. Walk-Forward: Einstellung aus den Vorjahren wählen (72 Kombinationen aus Score, Ziel, Stop, Kostengrenze), dann ein Jahr handeln.
 
