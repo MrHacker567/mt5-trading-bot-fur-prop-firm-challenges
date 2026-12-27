@@ -9,7 +9,7 @@
 //| dem du bereits eingeloggt bist.                                  |
 //+------------------------------------------------------------------+
 #property copyright "Privater Bot"
-#property version   "2.41"
+#property version   "2.50"
 
 #include <Trade/Trade.mqh>
 
@@ -24,7 +24,8 @@ enum ENUM_STRATEGY
    STRAT_AUTO  = 0, // Automatisch: US100 = Noise Area, Gold = ICC-Trend, sonst Sweep-Signale
    STRAT_NOISE = 1, // Noise Area (nur fuer US100 getestet)
    STRAT_SWEEP = 2, // Sweep + CISD (live nur Signale)
-   STRAT_TREND = 3  // ICC-Trend auf H4 (nur fuer Gold getestet)
+   STRAT_TREND = 3, // ICC-Trend auf H4 (nur fuer Gold getestet)
+   STRAT_FACTORY = 4 // Fabrik: Gold-Ausbrueche auf H1, M30 und M15 (zum Testen auf Demo)
   };
 
 enum ENUM_DAYS
@@ -158,7 +159,7 @@ bool IsBtc() { return (StringFind(_Symbol, "BTC") == 0); }
 bool IsTrend()
   {
    if(InpStrategy != STRAT_AUTO)
-      return (InpStrategy == STRAT_TREND);
+      return (InpStrategy == STRAT_TREND || InpStrategy == STRAT_FACTORY);
    return (StringFind(_Symbol, "XAU") >= 0 || StringFind(_Symbol, "GOLD") >= 0);
   }
 
@@ -1109,6 +1110,59 @@ void CheckTrend()
       g_status = funded ? "Gold: wartet auf ein Trend-Setup (H1/H4)" : "Gold: wartet auf Ausbruch, Korrektur und Fortsetzung (H4)";
       return;
      }
+   double from = SymbolInfoDouble(_Symbol, sig > 0 ? SYMBOL_ASK : SYMBOL_BID);
+   OpenGold(sig, wide > 0 ? wide : InpTrendStop * (sig > 0 ? from - sl : sl - from), funded);
+  }
+
+datetime g_factoryBar[3];
+
+// Die drei kleinsten Ueberlebenden der Strategie-Fabrik (tests/factory.py), alle in Richtung des Tagestrends:
+// H1 Ausbruch 150 Kerzen, M30 Ausbruch 100 Kerzen, M15 Ausbruch 150 Kerzen (nur 08:00-12:00 New York). Stop zieht nach.
+void CheckFactory()
+  {
+   ENUM_TIMEFRAMES frame[3] = {PERIOD_H1, PERIOD_M30, PERIOD_M15};
+   int    length[3] = {150, 100, 150};
+   double width[3]  = {1.5, 2.0, 3.0};
+   int    trend     = DayTrend();
+   long   shift     = (long)(ServerNow() - UtcToNy(ServerToUtc(ServerNow())));
+   for(int k = 0; k < 3; k++)
+     {
+      datetime bar = iTime(_Symbol, frame[k], 0);
+      if(bar == 0 || bar == g_factoryBar[k])
+         continue;
+      bool first = (g_factoryBar[k] == 0);
+      g_factoryBar[k] = bar;
+      int hour = (int)(((long)bar - shift) % 86400 / 3600);
+      if(first || trend == 0 || (k == 2 && (hour < 8 || hour >= 12)))
+         continue;
+      MqlRates r[];
+      ArraySetAsSeries(r, true);
+      int count = CopyRates(_Symbol, frame[k], 1, 400, r);
+      if(count < 300)
+         continue;
+      double atr = r[count - 1].high - r[count - 1].low;
+      for(int i = count - 2; i >= 0; i--)
+         atr += 2.0 / 28.0 * (MathMax(r[i].high, r[i + 1].close) - MathMin(r[i].low, r[i + 1].close) - atr);
+      double edge = trend > 0 ? r[1].high : r[1].low; // Extrem der Kerzen 1..n
+      double old  = trend > 0 ? r[2].high : r[2].low; // Extrem der Kerzen 2..n+1
+      for(int i = 2; i <= length[k]; i++)
+        {
+         edge = trend > 0 ? MathMax(edge, r[i].high) : MathMin(edge, r[i].low);
+         old  = trend > 0 ? MathMax(old, r[i + 1].high) : MathMin(old, r[i + 1].low);
+        }
+      if(trend > 0 ? r[0].close > edge && r[1].close <= old : r[0].close < edge && r[1].close >= old)
+        {
+         OpenGold(trend, width[k] * atr, false);
+         return;
+        }
+     }
+   if(PositionsTotal() == 0)
+      g_status = "Fabrik: wartet auf einen Trend-Ausbruch (H1/M30/M15)";
+  }
+
+// target: festes Ziel bei 3R statt nachgezogenem Stop
+void OpenGold(int sig, double dist, bool target)
+  {
    string block = BlockReason();
    if(block != "")
      {
@@ -1117,19 +1171,18 @@ void CheckTrend()
      }
    double entry = SymbolInfoDouble(_Symbol, sig > 0 ? SYMBOL_ASK : SYMBOL_BID);
    double tick  = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
-   double dist  = wide > 0 ? wide : InpTrendStop * (sig > 0 ? entry - sl : sl - entry);
-   double cost  = SymbolInfoDouble(_Symbol, SYMBOL_ASK) - SymbolInfoDouble(_Symbol, SYMBOL_BID);
+   double cost = SymbolInfoDouble(_Symbol, SYMBOL_ASK) - SymbolInfoDouble(_Symbol, SYMBOL_BID);
    if(entry <= 0 || tick <= 0 || dist <= 0 || cost > dist * 0.1)
      {
       g_status = "Signal verworfen: Stop oder Spread passt nicht";
       return;
      }
    dist = MathMax(dist, entry * 0.0008);
-   sl   = sig > 0 ? entry - dist : entry + dist;
-   GlobalVariableSet(Key("trail_" + _Symbol), funded ? 0 : dist); // 0 = Stop bleibt fest
+   double sl = sig > 0 ? entry - dist : entry + dist;
+   GlobalVariableSet(Key("trail_" + _Symbol), target ? 0 : dist); // 0 = Stop bleibt fest
    GlobalVariableSet(Key("best_" + _Symbol), entry);
    double tp = 0;
-   if(funded)
+   if(target)
       tp = NormalizeDouble(MathRound((entry + sig * 3.0 * dist) / tick) * tick, _Digits);
    SendOrder(sig > 0, entry, NormalizeDouble(MathRound(sl / tick) * tick, _Digits), tp);
   }
@@ -1287,6 +1340,7 @@ int OnInit()
    g_lastBar = 0;
    g_lastH4  = 0;
    g_lastH1  = 0;
+   ArrayInitialize(g_factoryBar, 0);
    g_peak = MathMax(LoadState("peak", 0), MathMax(InpKnownPeak, MathMax(equity, InpInitialBalance)));
    // Rettung: aus dem Restabstand laut Dashboard den Hoechststand zurueckrechnen. Nur einmal je eingetragenem Wert.
    if(InpRoomLeft > 0 && LoadState("room", 0) != InpRoomLeft)
@@ -1414,7 +1468,12 @@ void OnTick()
       CheckNoise();
    else
       if(IsTrend())
-         CheckTrend();
+        {
+         if(InpStrategy == STRAT_FACTORY)
+            CheckFactory();
+         else
+            CheckTrend();
+        }
       else
          CheckEntry();
   }
